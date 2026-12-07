@@ -1,0 +1,140 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 必须与宿主 NotchPeninsula.csproj 完全一致，否则插件无法被加载 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <!-- 需要 System.Windows.Forms：
+         ① Screen.PrimaryScreen 取工作区（与宿主 PluginWindow 同一取法，避免自造显示器枚举）；
+         ② Clipboard 读写系统剪贴板（输入框的复制 / 粘贴 / 剪切）。
+         宿主本身已启用 WinForms，运行时不会多出任何需要随包分发的文件。 -->
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <!-- 插件是类库，产物为 dll -->
+    <OutputType>Library</OutputType>
+    <AssemblyName>Nps2FA</AssemblyName>
+    <RootNamespace>Nps2FA</RootNamespace>
+
+    <!-- ★ 版本号唯一真源：改这里一处即可 ★
+         会编译进 AssemblyInformationalVersion，插件运行时（INotchPlugin.Version、插件中心列表）
+         读的就是同一个值。
+         ⚠️ 发布纪律（用户 2026-09-19 要求）：
+           · beta 阶段版本号固定不动，与插件市场当前已发布版本保持一致；
+           · 用户说「打包正式版」时才递增，并重新编译 + 重新打包分发包。
+         ⚠️ 只改这里的号**不够** —— 必须重新编译，否则 dll 里还是旧号
+            （现象：市场显示新版本、用户装到手还是旧版本）。
+            验证工程里有一条断言盯着「csproj 的 <Version> == dll 里编进去的版本 == 兜底常量」。
+
+         ── 版本沿革 ──────────────────────────────────────────────────
+           1.0.0（2026-09-26）：首个版本，市场尚无记录，故从 1.0.0 起。
+           1.1.0（2026-09-30）：新增「扫码添加」—— 截屏 / 导入二维码图片两种方式快速添加
+                                （自写二维码解码器，未引入任何新依赖；详见 README §4.17）。
+           1.2.0（2026-10-05）：新增「岛上显示三件套」—— 悬浮才显示验证码 / 收起态点码复制 /
+                                配置菜单选「上岛」平台（单选显示、多选轮播；详见 README §4.18）。 -->
+    <Version>1.4.2</Version>
+
+    <!-- ★ 作者元数据 ★ 新版宿主给 INotchPlugin 增加了 Author 成员，并规定「不写 / 为空时
+         回退读程序集的 Company / Authors 元数据」。这里与插件类里的 Author 属性填同一个值，
+         保证插件中心显示的作者不会退化成插件标识（com.nps.twofactor）。 -->
+    <Authors>拾光梦</Authors>
+    <Company>拾光梦</Company>
+
+    <!-- 插件运行时不需要 pdb，便于单文件分发 -->
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 引用宿主工程，只为拿到 INotchPlugin / IPluginHost / IWidget / IDetailPage 等接口定义。
+         Private="false"：不要把宿主 dll 复制进插件包 —— 运行时加载器会让这些类型统一走宿主那一份。 -->
+    <ProjectReference Include="..\NotchPeninsula\NotchPeninsula.csproj" Private="false" />
+
+    <!-- 绘制接口需要 SkiaSharp 类型；ExcludeAssets="runtime" 保证不把 SkiaSharp.dll 打进插件包
+         （宿主已自带同版本 2.88.8） -->
+    <PackageReference Include="SkiaSharp" Version="2.88.8" PrivateAssets="all" ExcludeAssets="runtime" />
+
+    <!-- tests 是独立的验证工程（不属于插件运行时），不参与插件编译 -->
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <Content Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+
+    <!--
+      ★ 配置教程直接编进 dll（用户 2026-09-27 要求：「不需要用户手动把 md 放进指定目录」）★
+
+      编进去之后，教程的可用性就不再依赖任何外部文件：
+        · 宿主把插件装在 <exe 目录>\plugins\Nps2FA\，而影子拷贝只带 dll/json/pdb/config/xml/txt
+          （.md 不在其列）—— 磁盘上那份在运行期本来就未必看得见；
+        · 用户也可能只替换 dll（漏拷 md）、或把 md 改坏/删掉。
+      内置之后这些情形全都不再是问题，而且**内容必定与装着的这版 dll 配套**
+      （磁盘上的旧 md 顶不掉新教程）。
+
+      LogicalName 刻意用 ASCII：资源名要经过程序集清单，非 ASCII 名字在工具链各处
+      容易出各种编码问题，而这个名字只有我们自己读。
+      大小约 13 KB —— 相对 dll 的体积可以忽略。
+
+      ⚠️ 改了 配置教程.md 必须重新编译才生效；验证工程有一条断言专门盯着这件事
+         （内置的那份必须与仓库里那份逐字相同）。
+    -->
+    <EmbeddedResource Include="配置教程.md" LogicalName="Nps2FA.Docs.Tutorial.md" />
+  </ItemGroup>
+
+  <!--
+    打包目标：把插件编译产物复制成一个「目录型插件」分发包 dist/Nps2FA/，
+    只含入口 dll + plugin.json + 用户说明，可直接整体拷进宿主的 plugins 目录。
+    ⚠️ 密钥库（2fa.vault / 2fa.key）绝不进分发包 —— 它是用户数据，且宿主会把
+       plugins 目录整块拷到临时影子目录，数据文件放这儿也不会被误带走。
+  -->
+  <Target Name="PackPlugin" AfterTargets="Build">
+    <PropertyGroup>
+      <PluginDistDir>$(MSBuildThisFileDirectory)dist\Nps2FA\</PluginDistDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(PluginDistDir)" />
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).dll" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)配置教程.md" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true"
+          Condition="Exists('$(MSBuildThisFileDirectory)配置教程.md')" />
+    <Message Importance="high" Text="[Nps2FA] 插件已打包到: $(PluginDistDir)" />
+  </Target>
+
+  <!--
+    开发便利目标：若宿主已经编译过，顺带把插件 dll 装进宿主输出目录的 plugins/Nps2FA/，
+    这样直接启动宿主就能看到插件。宿主未编译时该目标会创建目录并仅拷贝 dll，不阻塞构建。
+  -->
+  <Target Name="InstallToHostPlugins" AfterTargets="PackPlugin">
+    <PropertyGroup>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\NotchPeninsula\bin\$(Configuration)\$(TargetFramework)\plugins\Nps2FA\</HostPluginDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(HostPluginDir)" />
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).dll" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)配置教程.md" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true"
+          Condition="Exists('$(MSBuildThisFileDirectory)配置教程.md')" />
+    <Message Importance="high" Text="[Nps2FA] 已同时安装到宿主插件目录: $(HostPluginDir)" />
+  </Target>
+
+  <!--
+    独立验证工程：把测试跑成一条命令、退出码可判。
+    ⚠️ 它编译的是**同一批源文件**（见 tests/SelfTest/SelfTest.csproj），
+       所以「测试通过的那份代码」与「发出去的那份代码」在文件层面就是同一个东西。
+  -->
+  <Target Name="RunSelfTest" AfterTargets="Build" Condition="'$(RunSelfTest)' == 'true'">
+    <!-- StandardOutputEncoding 在本机 MSBuild 的 Exec 任务上不存在（实测 MSB4064），
+         所以输出编码只能从**子进程那一侧**对齐：给测试程序传一个开关让它改用系统默认编码，
+         MSBuild 才解得对 —— 否则中文失败信息全成乱码，等于白跑。
+    -->
+    <!-- 用「正在跑这次构建的那个 dotnet 宿主」去跑测试：
+         本机上系统 PATH 里的 dotnet 没有 SDK，只有构建用的那一份才有。
+         DOTNET_HOST_PATH 是 MSBuild 在 dotnet build 时设的环境变量，取不到才退回裸 dotnet。 -->
+    <PropertyGroup>
+      <SelfTestHost Condition="'$(DOTNET_HOST_PATH)' != ''">$(DOTNET_HOST_PATH)</SelfTestHost>
+      <SelfTestHost Condition="'$(SelfTestHost)' == ''">dotnet</SelfTestHost>
+    </PropertyGroup>
+    <Exec Command="&quot;$(SelfTestHost)&quot; run --project &quot;$(MSBuildThisFileDirectory)tests\SelfTest\SelfTest.csproj&quot; -c $(Configuration) -- --system-encoding"
+          WorkingDirectory="$(MSBuildThisFileDirectory)" />
+  </Target>
+
+</Project>

@@ -1,0 +1,117 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    独立验证工程（**不属于插件运行时**，由 Nps2FA.csproj 的 <Compile Remove="tests\**" /> 排除）。
+
+    ── 为什么是「直接编译源码」而不是「引用插件 dll」────────────────────────
+    插件的类型全是 internal（那是刻意的：对宿主只暴露 INotchPlugin 一个面）。
+    引用 dll 就得给插件加 InternalsVisibleTo，等于为了让测试能跑而扩大生产程序集的暴露面。
+    直接把同一批 .cs 编进本工程，则 internal 天然可见，且**被测代码与发布代码是同一份文件** ——
+    不存在「测试通过的那份和发出去的那份不一样」的可能。
+
+    ── 现在编的是**全部**插件源码 ────────────────────────────────────────
+    以前这里只编「不引用宿主程序集」的那部分，理由是「引用了 NotchPeninsula 的组件 / 详情页 /
+    配置窗口在宿主之外实例化不了」。那条理由**已经不再成立**：
+    HostIntegrationTests 的 [ModuleInitializer] 装了一个 AssemblyLoadContext.Default.Resolving 钩子，
+    从宿主自己的输出目录解析宿主 dll —— 于是宿主类型在本工程的**运行期**真的有得用
+    （项目引用是 Private="false"：运行时不随包分发，强制走宿主那一份，与插件在真实宿主体内的处境一致）。
+
+    于是组件 / 详情页 / 面板窗口也能被直接断言了，这次就抓到了一条只靠「真机点击」永远发现不了的缺陷：
+    详情页把整页内容画到了岛体之外（宿主给的是窗口绝对坐标），用户看到的是「面板撑开了但一片空白」。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SelfTest</AssemblyName>
+    <RootNamespace>Nps2FA.SelfTest</RootNamespace>
+
+    <!-- PluginFonts 用 Microsoft.Win32.Registry 找系统字体，与宿主一致地启用 WinForms 目标 -->
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 被测源码：与 Nps2FA.csproj 编译的是同一批文件 -->
+    <Compile Include="..\..\src\IPanelHost.cs" />
+    <Compile Include="..\..\src\ITwoFactorHost.cs" />
+    <Compile Include="..\..\src\Totp.cs" />
+    <Compile Include="..\..\src\DpapiBox.cs" />
+    <Compile Include="..\..\src\VaultCrypto.cs" />
+    <Compile Include="..\..\src\OtpAuthUri.cs" />
+    <Compile Include="..\..\src\PluginPaths.cs" />
+    <Compile Include="..\..\src\TwoFactorAccount.cs" />
+    <Compile Include="..\..\src\AccountStore.cs" />
+    <Compile Include="..\..\src\TextEdit.cs" />
+    <Compile Include="..\..\src\TextLayout.cs" />
+    <Compile Include="..\..\src\PluginFonts.cs" />
+    <Compile Include="..\..\src\PanelTheme.cs" />
+    <Compile Include="..\..\src\UiLayout.cs" />
+    <Compile Include="..\..\src\WinUiControls.cs" />
+    <Compile Include="..\..\src\IslandDraw.cs" />
+    <Compile Include="..\..\src\ConfigPanel.cs" />
+    <Compile Include="..\..\src\TutorialDoc.cs" />
+    <Compile Include="..\..\src\MarkdownDoc.cs" />
+    <Compile Include="..\..\src\MarkdownHtml.cs" />
+    <Compile Include="..\..\src\TutorialHtmlExporter.cs" />
+
+    <!-- 二维码：扫码添加这条路（自写解码器，不引第三方库） -->
+    <Compile Include="..\..\src\QrTables.cs" />
+    <Compile Include="..\..\src\QrEccTable.cs" />
+    <Compile Include="..\..\src\QrImage.cs" />
+    <Compile Include="..\..\src\QrDecode.cs" />
+    <Compile Include="..\..\src\ReedSolomon.cs" />
+    <Compile Include="..\..\src\ScreenGrab.cs" />
+    <Compile Include="..\..\src\QrScanOutcome.cs" />
+    <Compile Include="..\..\src\QrScan.cs" />
+
+    <!-- 以下这批引用宿主类型，运行期由模块初始化器从宿主输出目录解析（见文件头说明） -->
+    <Compile Include="..\..\src\Nps2FAPlugin.cs" />
+    <Compile Include="..\..\src\TwoFactorWidget.cs" />
+    <Compile Include="..\..\src\TwoFactorDetailPage.cs" />
+    <Compile Include="..\..\src\ConfigWindow.cs" />
+    <Compile Include="..\..\src\PanelWindow.cs" />
+    <Compile Include="..\..\src\WindowState.cs" />
+    <Compile Include="..\..\src\NativeWindowApi.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      教程正文编进程序集 —— **与插件工程的 LogicalName 必须逐字一致**。
+
+      为什么验证工程也要编：TutorialDoc 的内置资源是走
+      <c>typeof(TutorialDoc).Assembly.GetManifestResourceStream(...)</c> 取的，
+      而本工程编译的是同一批源文件（文件层面同一份代码），所以「内置优先」这条
+      要能被真的测到，本程序集里就必须也有这个资源。
+      否则这里测出来的会是「资源缺席 → 回退到磁盘文件」那条路，而插件在宿主里走的不是它。
+    -->
+    <EmbeddedResource Include="..\..\配置教程.md" LogicalName="Nps2FA.Docs.Tutorial.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 宿主接口定义：HostIntegrationTests / FakePluginHost 编译期需要 INotchPlugin / IPluginHost 等类型。
+         Private="false"：运行时**不随本工程分发**，由 HostIntegrationTests 的模块初始化器
+         从宿主自己的输出目录解析 —— 这正是插件在真实宿主体内的处境（依赖统一走宿主那一份），
+         顺带把「插件与宿主之间是否存在第二份类型标识」这类问题也一起挡住了。 -->
+    <ProjectReference Include="..\..\..\NotchPeninsula\NotchPeninsula.csproj" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 本工程自己需要 SkiaSharp 的原生库（插件工程 ExcludeAssets=runtime 是因为宿主已自带） -->
+    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      二维码参考测试数据（PNG/JPEG 用例 + 真值矩阵 + 真值码字 + 标准表）。
+      由 tests/SelfTest/data/qr/generate.py 用 Python 的 qrcode 库生成（见该脚本头部说明）。
+      复制到输出目录：这样测试不必依赖"仓库根在哪"，直接从程序集旁边读。
+    -->
+    <Content Include="data\qr\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
