@@ -178,11 +178,11 @@ internal sealed class TwoFactorWidget : IAutoWidthWidget
     /// 而插件类也要把它报给面板（<c>ITwoFactorHost.WidgetId</c>）。
     /// 两处各写一份字符串字面量的话，任何一处手误的症状都是「点了没反应」——这类 bug 极难自查。
     /// </summary>
-    public const string WidgetId = "com.nps.twofactor.widget";
+    public const string WidgetId = "com.angledad.nps2fapro.widget";
 
     public string Id => WidgetId;
 
-    public string DisplayName => "双因素验证";
+    public string DisplayName => "2FA 快捷登录";
 
     /// <summary>
     /// 详情页。★ 注意它可能是**被刻意压住**的一次读取 ★ 见 <see cref="_detailPageReadsToSuppress"/>；

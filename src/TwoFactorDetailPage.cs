@@ -81,8 +81,8 @@ namespace Nps2FA;
 internal sealed class TwoFactorDetailPage : IDetailPage
 {
     // ---- 设计尺寸（逻辑像素）----
-    /// <summary>面板宽度（固定，与内容无关）。</summary>
-    public const float PanelWidth = 460f;
+    /// <summary>面板宽度（固定，与内容无关；为「三连」快捷按钮预留空间）。</summary>
+    public const float PanelWidth = 500f;
 
     private const float PadX = 14f;
     private const float HeaderHeight = 40f;
@@ -90,6 +90,11 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     private const float RowInner = 48f;
     private const float FooterHeight = 28f;
     private const float ListTop = HeaderHeight + 2f;
+
+    /// <summary>每行「三连」快捷按钮几何（位于验证码左侧，不与验证码点击区重叠）。</summary>
+    private const float ComboButtonWidth = 44f;
+    private const float ComboButtonHeight = 24f;
+    private const float ComboButtonRightInset = 140f;
 
     /// <summary>最后一行下方到列表区底部的额外留白（旧版固定高度里那 12 像素，原样保留）。</summary>
     private const float ListPadBottom = 12f;
@@ -382,9 +387,9 @@ internal sealed class TwoFactorDetailPage : IDetailPage
 
         using var titlePaint = PluginFonts.TextPaint(TitleSize);
         float baseline = HeaderHeight / 2f + 4.5f;
-        PluginTone.DrawText(canvas, frame.Theme, "双因素验证", PadX + 24f, baseline, titlePaint);
+        PluginTone.DrawText(canvas, frame.Theme, "2FA 快捷登录", PadX + 24f, baseline, titlePaint);
 
-        float titleWidth = Measure(titlePaint, "双因素验证");
+        float titleWidth = Measure(titlePaint, "2FA 快捷登录");
         using var subPaint = PluginFonts.TextPaint(SmallSize);
         string summary = _accounts.Length == 0 ? "尚未添加" : $"共 {_accounts.Length} 条";
         PluginTone.DrawText(canvas, frame.Theme, summary, PadX + 24f + titleWidth + 10f, baseline, subPaint, sub: true);
@@ -455,6 +460,11 @@ internal sealed class TwoFactorDetailPage : IDetailPage
 
             var (display, maskedCode, invalidCode) = DescribeCode(account, code, copied);
             var (codeX, codeRect) = LayoutCode(row, display);
+            bool hasCombo = HasComboCredentials(account);
+            SKRect comboRect = hasCombo ? ComboButtonRectFor(row) : SKRect.Empty;
+            var (comboStep, comboTotal) = hasCombo ? _owner.SequentialPasteProgress(account.Id) : (0, 0);
+            bool comboActive = comboStep > 0;
+            bool comboHovered = hasCombo && comboRect.Contains(_hoverX, _hoverY);
 
             SKColor codeColor = maskedCode ? sub
                 : invalidCode ? InvalidCodeColor.WithAlpha(alpha)
@@ -494,10 +504,10 @@ internal sealed class TwoFactorDetailPage : IDetailPage
                 }
             }
 
-            // 右列预留宽度（验证码 + 剩余秒数），左列文字据此裁剪，避免两者重叠
-            const float codeColumn = 104f;
+            // 右列预留宽度（[三连] + 验证码 + 剩余秒数），左列文字据此裁剪，避免两者重叠
+            float rightReserve = hasCombo ? (ComboButtonRightInset + ComboButtonWidth + 10f) : 134f;
             float leftX = row.Left + 14f;
-            float textMaxWidth = row.Right - codeColumn - leftX;
+            float textMaxWidth = row.Right - rightReserve - leftX;
 
             using var titlePaint = PluginFonts.TextPaint(RowTitleSize);
             string title = IslandDraw.Truncate(titlePaint, account.Title, Math.Max(40f, textMaxWidth));
@@ -510,6 +520,27 @@ internal sealed class TwoFactorDetailPage : IDetailPage
             subPaint.Color = sub;
             PluginFonts.Fit(subPaint, subtitle);
             canvas.DrawText(subtitle, leftX, row.Top + 36f, subPaint);
+
+            // 「三连」快捷粘贴按钮（邮箱 → 密码 → 实时 2FA 验证码）
+            if (hasCombo)
+            {
+                string comboLabel = comboActive ? $"{comboStep}/{comboTotal}" : "三连";
+                SKColor accentGreen = new SKColor(76, 175, 80);
+                using var pillFill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+                pillFill.Color = comboActive
+                    ? accentGreen.WithAlpha((byte)(alpha * 0.28f))
+                    : text.WithAlpha((byte)(comboHovered ? 48 : 22));
+                canvas.DrawRoundRect(comboRect, 5f, 5f, pillFill);
+
+                using var pillText = PluginFonts.TextPaint(11f);
+                pillText.Color = comboActive
+                    ? PluginTone.AccentColor(canvas, comboRect, accentGreen).WithAlpha(alpha)
+                    : (comboHovered ? text : sub);
+                float cw = Measure(pillText, comboLabel);
+                PluginFonts.Fit(pillText, comboLabel);
+                canvas.DrawText(comboLabel, comboRect.MidX - cw / 2f,
+                    TextLayout.VerticallyCenteredBaseline(pillText, comboRect, comboLabel), pillText);
+            }
 
             using var codePaint = PluginFonts.TextPaint(CodeSize);
             codePaint.Color = codeColor;
@@ -588,7 +619,7 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     /// </summary>
     private string FooterHint() => _accounts.Length == 0
         ? "配置窗口里可以随时增删密钥、导出备份"
-        : "点验证码 = 复制该条并设为岛上显示";
+        : "点「三连」连按 Ctrl+V 依次贴 邮箱→密码→验证码 · 点码仅复制验证码";
 
     private void DrawFooter(SKCanvas canvas, WidgetFrame frame)
     {
@@ -651,6 +682,17 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     {
         float top = ListTop + slot * RowHeight + RowInset;
         return new SKRect(PadX, top, PanelWidth - PadX, top + RowInner);
+    }
+
+    private static bool HasComboCredentials(TwoFactorAccount account)
+        => !string.IsNullOrWhiteSpace(account.Name) || !string.IsNullOrWhiteSpace(account.Password);
+
+    /// <summary>每行「三连」按钮的矩形（设计坐标系）—— 绘制与命中共用。</summary>
+    private static SKRect ComboButtonRectFor(SKRect row)
+    {
+        float right = row.Right - ComboButtonRightInset;
+        float top = row.Top + (RowInner - ComboButtonHeight) / 2f - 1f;
+        return new SKRect(right - ComboButtonWidth, top, right, top + ComboButtonHeight);
     }
 
     /// <summary>
@@ -847,11 +889,25 @@ internal sealed class TwoFactorDetailPage : IDetailPage
         if (slot < 0 || slot >= _rows || index < 0 || index >= _accounts.Length) return false;
 
         var account = _accounts[index];
+        var row = RowRectFor(slot);
+
+        // 先检查「三连」按钮（邮箱 → 密码 → 实时 2FA 验证码）
+        if (HasComboCredentials(account) && ComboButtonRectFor(row).Contains(x, y))
+        {
+            _owner.UpdatePrefs(p => p.SelectedAccountId = account.Id);
+            if (_owner.StartSequentialPaste(account))
+            {
+                _copiedAccountId = account.Id;
+                _copiedUntil = Environment.TickCount64 + 1500;
+            }
+            return true;
+        }
+
         string code = account.CodeAt(Totp.NowUnixSeconds());
         bool copied = _copiedAccountId == account.Id && Environment.TickCount64 < _copiedUntil;
 
         var (display, _, _) = DescribeCode(account, code, copied);
-        var (_, hitRect) = LayoutCode(RowRectFor(slot), display);
+        var (_, hitRect) = LayoutCode(row, display);
 
         if (hitRect.Width <= 0f || !hitRect.Contains(x, y)) return false;
 
@@ -904,12 +960,15 @@ internal sealed class TwoFactorDetailPage : IDetailPage
 
     private void ActivateRow(TwoFactorAccount account)
     {
+        // 单独点击验证码时，先停掉可能还在进行中的三连队列，避免后续 Ctrl+V 误切
+        _owner.CancelSequentialPaste();
+
         long now = Totp.NowUnixSeconds();
 
         // 密钥非法时**不**把它设为岛上显示（与旧实现一致）：选不中的行不该因为被点了一下就上岛。
         if (string.IsNullOrEmpty(account.CodeAt(now)))
         {
-            _owner.Notify("双因素验证", $"{account.Title} 的密钥无法解析，请到配置里检查");
+            _owner.Notify("2FA 快捷登录", $"{account.Title} 的密钥无法解析，请到配置里检查");
             return;
         }
 

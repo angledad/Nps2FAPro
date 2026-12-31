@@ -43,6 +43,7 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
 
     private IPluginHost? _host;
     private ConfigWindow? _configWindow;
+    private SequentialPasteController? _pasteController;
     private int _dataVersion;
 
     /// <summary>
@@ -60,12 +61,12 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
     /// 插件标识。宿主会拿它给设置项加前缀（<c>Plugin.&lt;id&gt;.</c>），
     /// 所以一旦发布就**不要改** —— 改了等于用户上次的窗口位置、偏好全部丢失。
     /// </summary>
-    public string Id => "com.nps.twofactor";
+    public string Id => "com.angledad.nps2fapro";
 
-    public string DisplayName => "双因素验证";
+    public string DisplayName => "2FA 快捷登录";
 
     /// <summary>作者。与 csproj 的 Authors/Company 保持同一个值（宿主为空时会退回读程序集元数据）。</summary>
-    public string Author => "拾光梦";
+    public string Author => "angledad (基于 拾光梦/Nps2FA)";
 
     /// <summary>
     /// 版本号取自程序集的 <c>AssemblyInformationalVersion</c>，即 csproj 里的 <c>&lt;Version&gt;</c> ——
@@ -83,6 +84,7 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
             previous.DetachHost();
 
         _host = host;
+        _pasteController = new SequentialPasteController(Notify);
 
         // ★ 先加载再注册组件 ★
         // Load() 刻意不抛异常：加载失败被表达成「一个可解释的状态 + 一句下一步该做什么」，
@@ -292,6 +294,7 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
             try { host.SettingsChanged -= OnHubSettingsChanged; } catch { /* 宿主已停用 */ }
         }
 
+        try { _pasteController?.Dispose(); } catch { /* 停用流程不该被清理失败中断 */ }
         try { CloseTransientWindows(); } catch { /* 停用流程不该被清理失败中断 */ }
 
         // 只在仍指向自己时摘除，避免把新实例的登记抹掉
@@ -458,6 +461,17 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
 
     /// <summary>组件停用（禁用 / 重载 / 卸载）时关掉自建窗口 —— 见 <see cref="CloseTransientWindows"/>。</summary>
     void ITwoFactorHost.CloseTransientUi() => CloseTransientWindows();
+
+    bool ITwoFactorHost.StartSequentialPaste(TwoFactorAccount account)
+    {
+        var controller = _pasteController ??= new SequentialPasteController(Notify);
+        return controller.Start(account);
+    }
+
+    void ITwoFactorHost.CancelSequentialPaste() => _pasteController?.Cancel(silent: true);
+
+    (int Current, int Total) ITwoFactorHost.SequentialPasteProgress(string accountId)
+        => _pasteController?.ActiveProgress(accountId) ?? (0, 0);
 
     /// <summary>
     /// 打开（或激活）配置窗口。已开着时只把它提到前台 ——
@@ -659,7 +673,7 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
     ///
     /// ⚠️ **升号时这个常量必须跟着改**（验证工程里那条断言就是为此存在的）。
     /// </summary>
-    internal const string FallbackVersion = "1.4.2";
+    internal const string FallbackVersion = "1.5.0";
 
     /// <summary>取 <c>AssemblyInformationalVersion</c>（= csproj 的 &lt;Version&gt;），失败时退回程序集版本号。</summary>
     private static string ReadInformationalVersion()

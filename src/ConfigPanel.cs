@@ -48,8 +48,8 @@ internal sealed class ConfigPanel
     private const float ListWidth = 276f;
     private const float ColumnGap = 16f;
     private const float RowHeight = 38f;
-    private const float FieldHeight = 30f;
-    private const float FieldGap = 14f;
+    private const float FieldHeight = 28f;
+    private const float FieldGap = 10f;
     private const float LabelWidth = 58f;
     private const float FooterHeight = 96f;
     private const float ButtonHeight = 26f;
@@ -73,7 +73,7 @@ internal sealed class ConfigPanel
     /// <summary>光标闪烁周期（毫秒）。530 是 Windows 的默认值，用户观感最熟悉。</summary>
     private const long CaretBlinkMs = 530;
 
-    private enum Focus { None, Search, Alias, Issuer, Name, Secret, Passphrase }
+    private enum Focus { None, Search, Alias, Issuer, Name, Password, Secret, Passphrase }
 
     private enum PromptKind { None, ExportPassphrase, ImportPassphrase, ConfirmDelete, ConfirmDiscard }
 
@@ -81,7 +81,7 @@ internal sealed class ConfigPanel
     private sealed class Layout
     {
         public SKRect Search, List, Add, Delete, MoveUp, MoveDown;
-        public SKRect Alias, Issuer, Name, Secret, SecretToggle;
+        public SKRect Alias, Issuer, Name, Password, PasswordToggle, Secret, SecretToggle;
         public SKRect KindTotp, KindSteam, Digits6, Digits8, Period30, Period60;
         public SKRect AlgSha1, AlgSha256, AlgSha512;
         public SKRect Preview, Apply, Revert, PasteLink;
@@ -124,6 +124,7 @@ internal sealed class ConfigPanel
     private float _editScroll;
     private bool _caretOn = true;
     private long _caretHoldUntil;
+    private bool _passwordVisible;
     private bool _secretVisible;
 
     /// <summary>
@@ -257,7 +258,7 @@ internal sealed class ConfigPanel
     private void DrawTitleStrip(SKCanvas canvas, int width)
     {
         using var titlePaint = PluginFonts.TextPaint(13.5f);
-        string title = "双因素验证 · 配置";
+        string title = "2FA 快捷登录 · 配置";
         titlePaint.Color = _theme.Text;
         PluginFonts.Fit(titlePaint, title);
         canvas.DrawText(title, Pad, TitleStrip / 2f + 5f, titlePaint);
@@ -386,10 +387,17 @@ internal sealed class ConfigPanel
         DrawLabel(canvas, label, "账号", _layout.Name);
         DrawField(canvas, _layout.Name, _draft.Name, Focus.Name, "该平台上的账号 / 邮箱");
 
-        // ③ 密钥 + 显示切换
+        // ③ 密码 + 显示切换（可选，供详情页「三连」一键顺序粘贴）
+        DrawLabel(canvas, label, "密码", _layout.Password);
+        DrawField(canvas, _layout.Password, _passwordVisible ? _draft.Password : Mask(_draft.Password), Focus.Password,
+            "可选登录密码（AES-GCM 加密存本地，不进 Win+V 历史）");
+        WinUi.Button(canvas, _layout.PasswordToggle, _passwordVisible ? "隐藏" : "显示", _theme, fill, text,
+            Hover(_layout.PasswordToggle) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Subtle, 4f, stroke);
+
+        // ④ 密钥 + 显示切换
         DrawLabel(canvas, label, "密钥", _layout.Secret);
         DrawField(canvas, _layout.Secret, _secretVisible ? _draft.Secret : Mask(_draft.Secret), Focus.Secret,
-            "粘贴 Base32 密钥，或直接粘贴 otpauth:// 链接");
+            "粘贴 Base32 密钥、otpauth:// 或 邮箱----密码----2FA");
         WinUi.Button(canvas, _layout.SecretToggle, _secretVisible ? "隐藏" : "显示", _theme, fill, text,
             Hover(_layout.SecretToggle) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Subtle, 4f, stroke);
 
@@ -434,7 +442,7 @@ internal sealed class ConfigPanel
             Hover(_layout.Apply) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Accent, 4f, stroke);
         WinUi.Button(canvas, _layout.Revert, "撤销编辑", _theme, fill, text,
             Hover(_layout.Revert) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Standard, 4f, stroke);
-        WinUi.Button(canvas, _layout.PasteLink, "从剪贴板解析链接", _theme, fill, text,
+        WinUi.Button(canvas, _layout.PasteLink, "从剪贴板解析导入", _theme, fill, text,
             Hover(_layout.PasteLink) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Standard, 4f, stroke);
 
         // 扫码添加（用户 2026-09-29 要求）：与「从剪贴板解析链接」同一族的入口 ——
@@ -756,7 +764,8 @@ internal sealed class ConfigPanel
         var alias = new SKRect(fieldLeft, top, right, top + FieldHeight);
         var issuer = new SKRect(fieldLeft, alias.Bottom + FieldGap, right, alias.Bottom + FieldGap + FieldHeight);
         var name = new SKRect(fieldLeft, issuer.Bottom + FieldGap, right, issuer.Bottom + FieldGap + FieldHeight);
-        var secret = new SKRect(fieldLeft, name.Bottom + FieldGap, right - 62f - 8f, name.Bottom + FieldGap + FieldHeight);
+        var password = new SKRect(fieldLeft, name.Bottom + FieldGap, right - 62f - 8f, name.Bottom + FieldGap + FieldHeight);
+        var secret = new SKRect(fieldLeft, password.Bottom + FieldGap, right - 62f - 8f, password.Bottom + FieldGap + FieldHeight);
         var kind = new SKRect(fieldLeft, secret.Bottom + FieldGap + 4f, right, secret.Bottom + FieldGap + 4f + SmallButtonHeight);
         var period = new SKRect(fieldLeft, kind.Bottom + FieldGap, right, kind.Bottom + FieldGap + SmallButtonHeight);
         var preview = new SKRect(fieldLeft, period.Bottom + FieldGap + 4f, right, period.Bottom + FieldGap + 4f + PreviewHeight);
@@ -764,6 +773,8 @@ internal sealed class ConfigPanel
         _layout.Alias = alias;
         _layout.Issuer = issuer;
         _layout.Name = name;
+        _layout.Password = password;
+        _layout.PasswordToggle = new SKRect(right - 62f, password.Top + 2f, right, password.Top + 2f + SmallButtonHeight);
         _layout.Secret = secret;
         _layout.SecretToggle = new SKRect(right - 62f, secret.Top + 2f, right, secret.Top + 2f + SmallButtonHeight);
         _layout.KindTotp = new SKRect(kind.Left, kind.Top, kind.Left + 90f, kind.Bottom);
@@ -1052,6 +1063,8 @@ internal sealed class ConfigPanel
         if (_layout.Alias.Contains(x, y)) return 7;
         if (_layout.Issuer.Contains(x, y)) return 8;
         if (_layout.Name.Contains(x, y)) return 9;
+        if (_layout.Password.Contains(x, y)) return 31;
+        if (_layout.PasswordToggle.Contains(x, y)) return 32;
         if (_layout.Secret.Contains(x, y)) return 10;
         if (_layout.SecretToggle.Contains(x, y)) return 11;
         if (_layout.KindTotp.Contains(x, y)) return 12;
@@ -1103,6 +1116,7 @@ internal sealed class ConfigPanel
         if (_layout.Alias.Contains(x, y)) return Focus.Alias;
         if (_layout.Issuer.Contains(x, y)) return Focus.Issuer;
         if (_layout.Name.Contains(x, y)) return Focus.Name;
+        if (_layout.Password.Contains(x, y)) return Focus.Password;
         if (_layout.Secret.Contains(x, y)) return Focus.Secret;
         if (_prompt is PromptKind.ExportPassphrase or PromptKind.ImportPassphrase
             && _layout.Passphrase.Contains(x, y)) return Focus.Passphrase;
@@ -1115,6 +1129,7 @@ internal sealed class ConfigPanel
         Focus.Alias => _draft.Alias,
         Focus.Issuer => _draft.Issuer,
         Focus.Name => _draft.Name,
+        Focus.Password => _draft.Password,
         Focus.Secret => _draft.Secret,
         Focus.Passphrase => _passphrase,
         _ => "",
@@ -1126,6 +1141,7 @@ internal sealed class ConfigPanel
         Focus.Alias => _layout.Alias,
         Focus.Issuer => _layout.Issuer,
         Focus.Name => _layout.Name,
+        Focus.Password => _layout.Password,
         Focus.Secret => _layout.Secret,
         Focus.Passphrase => _layout.Passphrase,
         _ => default,
@@ -1182,6 +1198,7 @@ internal sealed class ConfigPanel
             if (_layout.MoveDown.Contains(x, y)) { MoveSelected(1); return; }
         }
 
+        if (_layout.PasswordToggle.Contains(x, y)) { _passwordVisible = !_passwordVisible; return; }
         if (_layout.SecretToggle.Contains(x, y)) { _secretVisible = !_secretVisible; return; }
 
         if (_layout.KindTotp.Contains(x, y)) { SetKind(OtpKind.Totp); return; }
@@ -1487,6 +1504,7 @@ internal sealed class ConfigPanel
             Focus.Alias => 48,
             Focus.Issuer => 48,
             Focus.Name => 96,
+            Focus.Password => 128,
             Focus.Secret => 512,
             Focus.Search => 64,
             Focus.Passphrase => 128,
@@ -1513,6 +1531,9 @@ internal sealed class ConfigPanel
                 break;
             case Focus.Name:
                 if (_draft.Name != _edit.Text) { _draft.Name = _edit.Text; _dirty = true; }
+                break;
+            case Focus.Password:
+                if (_draft.Password != _edit.Text) { _draft.Password = _edit.Text; _dirty = true; }
                 break;
             case Focus.Secret:
                 if (_draft.Secret != _edit.Text) { _draft.Secret = _edit.Text; _dirty = true; }
@@ -1614,6 +1635,11 @@ internal sealed class ConfigPanel
             return;
         }
 
+        if (_focus is Focus.Secret or Focus.Name or Focus.Password && clip.Contains("----", StringComparison.Ordinal))
+        {
+            if (TryImportDelimitedLines(clip)) return;
+        }
+
         if (_edit.Paste(clip))
         {
             // 粘贴进来的密钥是平台给的原文，不存在「手抄错位」这回事（见 _secretTyped）
@@ -1639,7 +1665,8 @@ internal sealed class ConfigPanel
         {
             Focus.Alias => Focus.Issuer,
             Focus.Issuer => Focus.Name,
-            Focus.Name => Focus.Secret,
+            Focus.Name => Focus.Password,
+            Focus.Password => Focus.Secret,
             _ => Focus.Alias,
         };
 
@@ -1685,6 +1712,7 @@ internal sealed class ConfigPanel
         _draft = _accounts[index].Clone();
         _secretTyped = false;   // 已有记录的密钥是当初存进来的，与「手打」无关
         _focus = Focus.None;
+        _passwordVisible = false;
         _secretVisible = false;
     }
 
@@ -1695,6 +1723,7 @@ internal sealed class ConfigPanel
         _isNewDraft = true;
         _draft = new TwoFactorAccount { CreatedUtc = Totp.NowUnixSeconds() };
         _secretTyped = false;   // 新草稿的密钥还没输入过
+        _passwordVisible = false;
         _secretVisible = true;
         _focus = Focus.Alias;
         BeginEdit("", Focus.Alias);
@@ -1834,19 +1863,109 @@ internal sealed class ConfigPanel
         _dirty = true;
     }
 
-    /// <summary>从剪贴板解析 otpauth 链接（按钮入口，与「在密钥框里粘贴」等价）。</summary>
+    /// <summary>从剪贴板解析 otpauth:// 链接或「邮箱----密码----2FA密钥」（支持单行与多行批量导入）。</summary>
     private void ParseFromClipboard()
     {
         string clip = _owner.ReadClipboard();
         if (string.IsNullOrWhiteSpace(clip)) { SetStatus("剪贴板为空"); return; }
 
-        if (!OtpAuthUri.LooksLikeOtpAuth(clip))
+        if (OtpAuthUri.LooksLikeOtpAuth(clip))
         {
-            SetStatus("剪贴板里不是 otpauth:// 链接（在平台的二次验证页面复制那串链接或密钥）");
+            ApplyOtpAuth(clip);
             return;
         }
 
-        ApplyOtpAuth(clip);
+        if (clip.Contains("----", StringComparison.Ordinal) && TryImportDelimitedLines(clip))
+            return;
+
+        SetStatus("未识别格式：支持 otpauth:// 链接，或单/多行「邮箱----密码----2FA密钥」");
+    }
+
+    /// <summary>
+    /// 解析「邮箱----密码----2FA密钥」格式（每行一条；行首若有「我-」等前缀会自动提取纯邮箱）。
+    /// 单行填进右侧草稿方便改别名；多行直接批量并入列表。
+    /// </summary>
+    private bool TryImportDelimitedLines(string raw)
+    {
+        var parsed = new List<(string Email, string Password, string Secret, string Issuer)>();
+        foreach (string lineRaw in raw.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = lineRaw.Trim();
+            if (!line.Contains("----", StringComparison.Ordinal)) continue;
+
+            string[] parts = line.Split("----");
+            if (parts.Length < 3) continue;
+
+            string left = parts[0].Trim();
+            string pwd = parts[1].Trim();
+            string secret = Totp.NormalizeSecret(parts[2].Trim());
+            if (!Totp.TryDecodeBase32(secret, out _, out _)) continue;
+
+            string email = ExtractEmailOrRaw(left);
+            string issuer = email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase) ? "Google" : "";
+            parsed.Add((email, pwd, secret, issuer));
+        }
+
+        if (parsed.Count == 0) return false;
+
+        if (parsed.Count == 1)
+        {
+            var item = parsed[0];
+            _draft.Name = item.Email;
+            _draft.Password = item.Password;
+            _draft.Secret = item.Secret;
+            if (string.IsNullOrWhiteSpace(_draft.Issuer) && !string.IsNullOrEmpty(item.Issuer))
+                _draft.Issuer = item.Issuer;
+            _focus = Focus.None;
+            _secretTyped = false;
+            _dirty = true;
+            SetStatus($"已解析：{item.Email}（含密码与 2FA）—— 确认别名后点「添加到列表 / 应用修改」");
+            return true;
+        }
+
+        int added = 0, updated = 0;
+        foreach (var item in parsed)
+        {
+            int idx = _accounts.FindIndex(a =>
+                !string.IsNullOrEmpty(a.Name) && string.Equals(a.Name.Trim(), item.Email, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                _accounts[idx].Password = item.Password;
+                _accounts[idx].Secret = item.Secret;
+                if (string.IsNullOrWhiteSpace(_accounts[idx].Issuer) && !string.IsNullOrEmpty(item.Issuer))
+                    _accounts[idx].Issuer = item.Issuer;
+                _accounts[idx].Normalize();
+                updated++;
+            }
+            else
+            {
+                var acc = new TwoFactorAccount
+                {
+                    Alias = item.Email.Contains('@') ? item.Email.Split('@')[0] : item.Email,
+                    Issuer = item.Issuer,
+                    Name = item.Email,
+                    Password = item.Password,
+                    Secret = item.Secret,
+                    CreatedUtc = Totp.NowUnixSeconds(),
+                };
+                acc.Normalize();
+                _accounts.Add(acc);
+                added++;
+            }
+        }
+
+        _dirty = true;
+        _focus = Focus.None;
+        RebuildView();
+        if (_accounts.Count > 0) Select(_accounts.Count - 1, commitCurrent: false);
+        SetStatus($"批量解析完成：新增 {added} 条、更新 {updated} 条 —— 记得点右下角「保存」");
+        return true;
+    }
+
+    private static string ExtractEmailOrRaw(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}");
+        return m.Success ? m.Value : text.Trim();
     }
 
     private void ApplyOtpAuth(string link)
@@ -2199,6 +2318,7 @@ internal sealed class ConfigPanel
                 "Alias" => _layout.Alias,
                 "Issuer" => _layout.Issuer,
                 "Name" => _layout.Name,
+                "Password" => _layout.Password,
                 "Secret" => _layout.Secret,
                 "Apply" => _layout.Apply,
                 "Revert" => _layout.Revert,

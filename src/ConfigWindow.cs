@@ -32,7 +32,7 @@ internal sealed class ConfigWindow : IDisposable
     private const string WindowStateKey = "ConfigWindowState.v1";
 
     /// <summary>窗口标题（同时是任务栏提示文本；窗口本身是 TOOLWINDOW，不进任务栏）。</summary>
-    private const string WindowTitle = "双因素验证 — 配置";
+    private const string WindowTitle = "2FA 快捷登录 — 配置";
 
     /// <summary>
     /// 心跳周期（毫秒）。只用来驱动光标闪烁与状态行到期；**没有输入框聚焦时**

@@ -29,7 +29,7 @@ namespace Nps2FA;
 internal static class PluginPaths
 {
     /// <summary>目录型插件的文件夹名（也是分发包名）。</summary>
-    public const string FolderName = "Nps2FA";
+    public const string FolderName = "Nps2FAPro";
 
     /// <summary>密钥库文件名。刻意不是 <c>.json</c> / <c>.txt</c>：
     /// ① 一眼就知道不能双击打开；② 宿主影子拷贝只挑 dll/json/pdb/config/xml/txt，不会把它带走。</summary>

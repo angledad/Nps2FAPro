@@ -15,7 +15,7 @@
 
     <!-- 插件是类库，产物为 dll -->
     <OutputType>Library</OutputType>
-    <AssemblyName>Nps2FA</AssemblyName>
+    <AssemblyName>Nps2FAPro</AssemblyName>
     <RootNamespace>Nps2FA</RootNamespace>
 
     <!-- ★ 版本号唯一真源：改这里一处即可 ★
@@ -34,13 +34,10 @@
                                 （自写二维码解码器，未引入任何新依赖；详见 README §4.17）。
            1.2.0（2026-10-05）：新增「岛上显示三件套」—— 悬浮才显示验证码 / 收起态点码复制 /
                                 配置菜单选「上岛」平台（单选显示、多选轮播；详见 README §4.18）。 -->
-    <Version>1.4.2</Version>
+    <Version>1.5.0</Version>
 
-    <!-- ★ 作者元数据 ★ 新版宿主给 INotchPlugin 增加了 Author 成员，并规定「不写 / 为空时
-         回退读程序集的 Company / Authors 元数据」。这里与插件类里的 Author 属性填同一个值，
-         保证插件中心显示的作者不会退化成插件标识（com.nps.twofactor）。 -->
-    <Authors>拾光梦</Authors>
-    <Company>拾光梦</Company>
+    <Authors>angledad (fork of 拾光梦/Nps2FA)</Authors>
+    <Company>angledad</Company>
 
     <!-- 插件运行时不需要 pdb，便于单文件分发 -->
     <DebugType>none</DebugType>
@@ -90,30 +87,30 @@
   -->
   <Target Name="PackPlugin" AfterTargets="Build">
     <PropertyGroup>
-      <PluginDistDir>$(MSBuildThisFileDirectory)dist\Nps2FA\</PluginDistDir>
+      <PluginDistDir>$(MSBuildThisFileDirectory)dist\Nps2FAPro\</PluginDistDir>
     </PropertyGroup>
     <MakeDir Directories="$(PluginDistDir)" />
     <Copy SourceFiles="$(TargetDir)$(AssemblyName).dll" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)配置教程.md" DestinationFolder="$(PluginDistDir)" SkipUnchangedFiles="true"
           Condition="Exists('$(MSBuildThisFileDirectory)配置教程.md')" />
-    <Message Importance="high" Text="[Nps2FA] 插件已打包到: $(PluginDistDir)" />
+    <Message Importance="high" Text="[Nps2FAPro] 插件已打包到: $(PluginDistDir)" />
   </Target>
 
   <!--
-    开发便利目标：若宿主已经编译过，顺带把插件 dll 装进宿主输出目录的 plugins/Nps2FA/，
+    开发便利目标：若宿主已经编译过，顺带把插件 dll 装进宿主输出目录的 plugins/Nps2FAPro/，
     这样直接启动宿主就能看到插件。宿主未编译时该目标会创建目录并仅拷贝 dll，不阻塞构建。
   -->
   <Target Name="InstallToHostPlugins" AfterTargets="PackPlugin">
     <PropertyGroup>
-      <HostPluginDir>$(MSBuildThisFileDirectory)..\NotchPeninsula\bin\$(Configuration)\$(TargetFramework)\plugins\Nps2FA\</HostPluginDir>
+      <HostPluginDir>$(MSBuildThisFileDirectory)..\NotchPeninsula\bin\$(Configuration)\$(TargetFramework)\plugins\Nps2FAPro\</HostPluginDir>
     </PropertyGroup>
     <MakeDir Directories="$(HostPluginDir)" />
     <Copy SourceFiles="$(TargetDir)$(AssemblyName).dll" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)plugin.json" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)配置教程.md" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true"
           Condition="Exists('$(MSBuildThisFileDirectory)配置教程.md')" />
-    <Message Importance="high" Text="[Nps2FA] 已同时安装到宿主插件目录: $(HostPluginDir)" />
+    <Message Importance="high" Text="[Nps2FAPro] 已同时安装到宿主插件目录: $(HostPluginDir)" />
   </Target>
 
   <!--

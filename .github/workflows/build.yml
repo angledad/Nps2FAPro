@@ -1,0 +1,58 @@
+name: Build Nps2FAPro Plugin
+
+on:
+  push:
+    branches: [ main, master, "local/**" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Nps2FAPro
+        uses: actions/checkout@v4
+        with:
+          path: Nps2FA
+
+      - name: Checkout NotchPeninsula host SDK reference
+        uses: actions/checkout@v4
+        with:
+          repository: GEORGEWWWU/NotchPeninsula
+          path: NotchPeninsula
+          fetch-depth: 1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Nps2FAPro (Release)
+        shell: pwsh
+        run: |
+          dotnet build Nps2FA/Nps2FA.csproj -c Release
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path Nps2FA/dist/Nps2FAPro/* -DestinationPath Nps2FAPro.zip -Force
+          Copy-Item Nps2FA/dist/Nps2FAPro/Nps2FAPro.dll Nps2FAPro.dll -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nps2FAPro-dll
+          path: |
+            Nps2FAPro.dll
+            Nps2FAPro.zip
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Nps2FAPro.dll
+            Nps2FAPro.zip

@@ -22,6 +22,15 @@ internal interface ITwoFactorHost : IPanelHost
     /// <summary>打开（或激活）配置窗口。</summary>
     void OpenConfigWindow();
 
+    /// <summary>启动该账号的一键三连粘贴（邮箱 → 密码 → 实时 2FA 验证码）。</summary>
+    bool StartSequentialPaste(TwoFactorAccount account);
+
+    /// <summary>取消当前正在进行的三连粘贴队列（例如用户单独点击了某个 2FA 验证码）。</summary>
+    void CancelSequentialPaste();
+
+    /// <summary>查询某账号当前三连粘贴进度；未激活返回 (0, 0)。</summary>
+    (int Current, int Total) SequentialPasteProgress(string accountId);
+
     /// <summary>
     /// 关闭插件自己创建的窗口（配置窗口）。
     ///

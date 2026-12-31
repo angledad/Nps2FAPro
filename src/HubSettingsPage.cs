@@ -33,7 +33,7 @@ internal sealed class HubSettingsPage : ISettingsPage, ICustomSettingsPage
 
     public HubSettingsPage(AccountStore store) => _store = store;
 
-    public string Title => "双因素验证";
+    public string Title => "2FA 快捷登录";
 
     public IReadOnlyList<SettingControl> Controls
     {

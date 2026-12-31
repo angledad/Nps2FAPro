@@ -34,6 +34,9 @@ internal sealed class TwoFactorAccount
     /// <summary>该平台上的账号（邮箱 / 用户名）。</summary>
     public string Name { get; set; } = "";
 
+    /// <summary>该账号对应的登录密码（可选，与密钥一起经 AES-GCM 加密存在本地密钥库中，绝不写日志、不在通知里明文展示）。</summary>
+    public string Password { get; set; } = "";
+
     /// <summary>Base32 共享密钥（已归一化）。</summary>
     public string Secret { get; set; } = "";
 
@@ -136,6 +139,7 @@ internal sealed class TwoFactorAccount
         Alias = (Alias ?? "").Trim();
         Issuer = (Issuer ?? "").Trim();
         Name = (Name ?? "").Trim();
+        Password = (Password ?? "").Trim();
         Secret = Totp.NormalizeSecret(Secret);
 
         if (Kind == OtpKind.Steam)
@@ -160,6 +164,7 @@ internal sealed class TwoFactorAccount
         Alias = Alias,
         Issuer = Issuer,
         Name = Name,
+        Password = Password,
         Secret = Secret,
         Algorithm = Algorithm,
         Kind = Kind,

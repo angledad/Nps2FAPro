@@ -12,6 +12,13 @@ backups/
 *.dmp
 *.log
 
+# 本地密钥库与备份（绝不入库）
+*.vault
+*.vault.bak
+*.key
+*.npsbk
+*.bak
+
 # IDE
 .vs/
 *.user
