@@ -100,4 +100,13 @@ internal sealed class FakePanelHost : IPanelHost
         LastScanImagePath = imagePath ?? "";
         return ScanImageOutcome;
     }
+
+    public WebDavConfig SavedWebDavConfig { get; set; } = new();
+    public int AutoUploadCalls { get; private set; }
+
+    public WebDavConfig LoadWebDavConfig() => SavedWebDavConfig.Clone();
+
+    public void SaveWebDavConfig(WebDavConfig config) => SavedWebDavConfig = config.Clone();
+
+    public void TriggerAutoWebDavUpload() => AutoUploadCalls++;
 }

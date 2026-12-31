@@ -76,4 +76,13 @@ internal interface IPanelHost
     /// 文件由面板通过 <c>FileDialogRequested</c> 取得（面板不引用 WinForms），这里只负责解出来。
     /// </summary>
     QrScanOutcome ScanQrFromImage(string imagePath);
+
+    /// <summary>读取本机保存的 WebDAV（坚果云）同步配置快照（密码字段已由 DPAPI 解密到内存）。</summary>
+    WebDavConfig LoadWebDavConfig();
+
+    /// <summary>持久化 WebDAV 同步配置（应用密码与加密口令经 DPAPI 加密后写入宿主设置）。</summary>
+    void SaveWebDavConfig(WebDavConfig config);
+
+    /// <summary>本地保存成功后按需在后台静默上传到 WebDAV（未配置或未开启自动上传时直接返回）。</summary>
+    void TriggerAutoWebDavUpload();
 }

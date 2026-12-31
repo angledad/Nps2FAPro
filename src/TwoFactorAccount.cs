@@ -88,11 +88,13 @@ internal sealed class TwoFactorAccount
         }
     }
 
-    /// <summary>「6 位 / 30 秒 / SHA1」这种算法摘要（Steam 单独说明）。</summary>
+    /// <summary>「6 位 / 30 秒 / SHA1」这种算法摘要（Steam 单独说明；无密钥时显示「未绑定 2FA」）。</summary>
     public string DescribeAlgorithm()
-        => Kind == OtpKind.Steam
-            ? "Steam Guard · 5 位 / 30 秒"
-            : $"{Digits} 位 / {Period} 秒 / {Totp.AlgorithmName(Algorithm)}";
+        => string.IsNullOrWhiteSpace(Secret)
+            ? "未绑定 2FA"
+            : Kind == OtpKind.Steam
+                ? "Steam Guard · 5 位 / 30 秒"
+                : $"{Digits} 位 / {Period} 秒 / {Totp.AlgorithmName(Algorithm)}";
 
     /// <summary>
     /// 校验这条记录能不能用来生成验证码。返回空串表示没问题，否则是给用户看的具体原因。

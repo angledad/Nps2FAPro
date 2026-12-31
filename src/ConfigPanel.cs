@@ -69,11 +69,12 @@ internal sealed class ConfigPanel
     private const float ScanScreenButtonWidth = 92f;   // 「截屏扫码」4 字 ≈ 48 + 留白
     private const float ScanImageButtonWidth = 122f;   // 「导入二维码图片」7 字 ≈ 84 + 留白
     private const float HoverShowButtonWidth = 218f;   // 「悬浮时才显示验证码：已开启」9 字 + 状态 3 字 ≈ 150 + 留白
+    private const float CloudSyncButtonWidth = 136f;   // 「坚果云 · 已配置」
 
     /// <summary>光标闪烁周期（毫秒）。530 是 Windows 的默认值，用户观感最熟悉。</summary>
     private const long CaretBlinkMs = 530;
 
-    private enum Focus { None, Search, Alias, Issuer, Name, Password, Secret, Passphrase }
+    private enum Focus { None, Search, Alias, Issuer, Name, Password, Secret, Passphrase, SyncServer, SyncUser, SyncAppPwd, SyncPath, SyncKey }
 
     private enum PromptKind { None, ExportPassphrase, ImportPassphrase, ConfirmDelete, ConfirmDiscard }
 
@@ -89,6 +90,15 @@ internal sealed class ConfigPanel
 
         /// <summary>「悬浮时才显示验证码」开关（用户 2026-10-05）。在扫码行的下一行。</summary>
         public SKRect HoverShowCode;
+
+        /// <summary>「坚果云同步」入口按钮（位于「悬浮时才显示验证码」左侧）。</summary>
+        public SKRect CloudSync;
+
+        // ---- 坚果云 / WebDAV 同步弹层 ----
+        public SKRect SyncCard;
+        public SKRect SyncServer, SyncUser, SyncAppPwd, SyncAppPwdToggle, SyncPath, SyncKey, SyncKeyToggle;
+        public SKRect SyncAutoUpload, SyncAutoPull;
+        public SKRect SyncTest, SyncUpload, SyncPull, SyncSave, SyncClose;
 
         /// <summary>编辑器列（右列）内容的左边界。验证工程用它断言"新控件没有溢出到左列"。</summary>
         public float ColumnLeft;
@@ -151,6 +161,15 @@ internal sealed class ConfigPanel
     private string _pendingImportPath = "";
     private int _pendingDeleteIndex = -1;
 
+    // ---- 坚果云 / WebDAV 同步弹层状态 ----
+    private bool _syncModalOpen;
+    private WebDavConfig _syncDraft = new();
+    private bool _syncAppPwdVisible;
+    private bool _syncKeyVisible;
+    private bool _syncBusy;
+    private bool _syncConfigured;
+    private string _syncStatus = "";
+
     // ---- 鼠标 / 尺寸 ----
     private float _hoverX = -1f, _hoverY = -1f;
     private float _listWheel;
@@ -191,14 +210,21 @@ internal sealed class ConfigPanel
     public bool TopmostActive { get; set; }
 
     /// <summary>从磁盘重新装载（导入备份后、或外部保存后）。</summary>
-    public void Reload()
+    public void Reload() => Reload(keepSyncModal: false);
+
+    private void Reload(bool keepSyncModal)
     {
         lock (_sync)
         {
             _accounts = _owner.Store.Snapshot().ToList();
             _prefs = _owner.Store.PrefsSnapshot();
             _dirty = false;
-            _focus = Focus.None;
+            _syncConfigured = _owner.LoadWebDavConfig().IsConfigured;
+            if (!keepSyncModal)
+            {
+                _focus = Focus.None;
+                _syncModalOpen = false;
+            }
             _prompt = PromptKind.None;
 
             if (_accounts.Count > 0)
@@ -213,6 +239,9 @@ internal sealed class ConfigPanel
                 _draft = new TwoFactorAccount();
                 _secretTyped = false;   // 草稿换了，「这条密钥是人打的」这个判断跟着失效
             }
+
+            if (keepSyncModal && _focus is Focus.SyncServer or Focus.SyncUser or Focus.SyncAppPwd or Focus.SyncPath or Focus.SyncKey)
+                BeginEdit(FocusedText(_focus), _focus);
 
             EnsureLayout(_lastWidth > 0 ? _lastWidth : DefaultWidth, _lastHeight > 0 ? _lastHeight : DefaultHeight, force: true);
         }
@@ -252,6 +281,7 @@ internal sealed class ConfigPanel
             DrawEditor(canvas, width);
             DrawFooter(canvas, width, height);
             if (_prompt != PromptKind.None) DrawPrompt(canvas);
+            if (_syncModalOpen) DrawSyncModal(canvas, width, height);
         }
     }
 
@@ -456,6 +486,12 @@ internal sealed class ConfigPanel
         // 显示设置（用户 2026-10-05）：开关的当前状态直接写进文案 —— 面板里没有空间画滑块，
         // 文本自述状态也最不会看错。改动走面板统一的「记下 → 保存」模型（与选中项一致），
         // 因为 Save 会把整个偏好副本写回密钥库，绕开它直接写库的值会被下一次保存覆盖。
+        WinUi.Button(canvas, _layout.CloudSync,
+            _syncConfigured ? "坚果云 · 已配置" : "坚果云同步",
+            _theme, fill, text,
+            Hover(_layout.CloudSync) ? WinUi.State.Hover : WinUi.State.Normal,
+            _syncConfigured ? WinUi.Style.Accent : WinUi.Style.Subtle,
+            4f, stroke);
         WinUi.Button(canvas, _layout.HoverShowCode,
             _prefs.HoverToShowCode ? "悬浮时才显示验证码：已开启" : "悬浮时才显示验证码：已关闭",
             _theme, fill, text,
@@ -832,6 +868,8 @@ internal sealed class ConfigPanel
         // 文本自述状态最省地方也最不会看错）。与扫码行同一套纪律：右对齐、不碰既有按钮。
         float showTop = scanTop + ButtonHeight + ActionGap;
         var hoverShow = new SKRect(right - HoverShowButtonWidth, showTop, right, showTop + ButtonHeight);
+        var cloudSync = new SKRect(hoverShow.Left - ActionGap - CloudSyncButtonWidth, showTop,
+            hoverShow.Left - ActionGap, showTop + ButtonHeight);
 
         _layout.Apply = apply;
         _layout.PasteLink = pasteLink;
@@ -839,6 +877,50 @@ internal sealed class ConfigPanel
         _layout.ScanScreen = scanScreen;
         _layout.ScanImage = scanImage;
         _layout.HoverShowCode = hoverShow;
+        _layout.CloudSync = cloudSync;
+
+        // ---- 坚果云 / WebDAV 同步弹层 ----
+        float cw = Math.Min(650f, Math.Max(520f, width - 64f));
+        float ch = 398f;
+        float cx = (width - cw) / 2f;
+        float cy = (height - ch) / 2f;
+        var syncCard = new SKRect(cx, cy, cx + cw, cy + ch);
+        _layout.SyncCard = syncCard;
+
+        float sPad = 20f;
+        float sLabelW = 68f;
+        float sFieldLeft = syncCard.Left + sPad + sLabelW;
+        float sFieldRight = syncCard.Right - sPad;
+        float sTop = syncCard.Top + 62f;
+        float sGap = 10f;
+
+        var sServer = new SKRect(sFieldLeft, sTop, sFieldRight, sTop + FieldHeight);
+        var sUser = new SKRect(sFieldLeft, sServer.Bottom + sGap, sFieldRight, sServer.Bottom + sGap + FieldHeight);
+        var sAppPwd = new SKRect(sFieldLeft, sUser.Bottom + sGap, sFieldRight - 62f - 8f, sUser.Bottom + sGap + FieldHeight);
+        var sPath = new SKRect(sFieldLeft, sAppPwd.Bottom + sGap, sFieldRight, sAppPwd.Bottom + sGap + FieldHeight);
+        var sKey = new SKRect(sFieldLeft, sPath.Bottom + sGap, sFieldRight - 62f - 8f, sPath.Bottom + sGap + FieldHeight);
+
+        _layout.SyncServer = sServer;
+        _layout.SyncUser = sUser;
+        _layout.SyncAppPwd = sAppPwd;
+        _layout.SyncAppPwdToggle = new SKRect(sFieldRight - 62f, sAppPwd.Top + 2f, sFieldRight, sAppPwd.Top + 2f + SmallButtonHeight);
+        _layout.SyncPath = sPath;
+        _layout.SyncKey = sKey;
+        _layout.SyncKeyToggle = new SKRect(sFieldRight - 62f, sKey.Top + 2f, sFieldRight, sKey.Top + 2f + SmallButtonHeight);
+
+        float tTop = sKey.Bottom + 14f;
+        float tW = (sFieldRight - sFieldLeft - 10f) / 2f;
+        _layout.SyncAutoUpload = new SKRect(sFieldLeft, tTop, sFieldLeft + tW, tTop + ButtonHeight);
+        _layout.SyncAutoPull = new SKRect(sFieldLeft + tW + 10f, tTop, sFieldRight, tTop + ButtonHeight);
+
+        float bTop = tTop + ButtonHeight + 16f;
+        float bGap = 8f;
+        float bLeft = syncCard.Left + sPad;
+        _layout.SyncTest = new SKRect(bLeft, bTop, bLeft + 92f, bTop + ButtonHeight);
+        _layout.SyncUpload = new SKRect(_layout.SyncTest.Right + bGap, bTop, _layout.SyncTest.Right + bGap + 92f, bTop + ButtonHeight);
+        _layout.SyncPull = new SKRect(_layout.SyncUpload.Right + bGap, bTop, _layout.SyncUpload.Right + bGap + 92f, bTop + ButtonHeight);
+        _layout.SyncClose = new SKRect(sFieldRight - 72f, bTop, sFieldRight, bTop + ButtonHeight);
+        _layout.SyncSave = new SKRect(_layout.SyncClose.Left - bGap - 96f, bTop, _layout.SyncClose.Left - bGap, bTop + ButtonHeight);
 
         // ---- 标题条上的置顶按钮（要给右上角关闭按钮让路）----
         float closeLeft = width - UiLayout.CloseButtonRightInset - UiLayout.CloseButtonRadius;
@@ -926,6 +1008,11 @@ internal sealed class ConfigPanel
             _dragging = false;
 
             // 提示条区域被它整块接管，避免点穿到下面的按钮
+            if (_syncModalOpen)
+            {
+                TryBeginFieldInput(x, y);
+                return;
+            }
             if (_prompt != PromptKind.None && _layout.PromptBar.Contains(x, y)) return;
 
             TryBeginFieldInput(x, y);
@@ -974,6 +1061,13 @@ internal sealed class ConfigPanel
                 _caretSeekX = x;
                 ApplyCaretSeek();
                 ShowCaret();
+                return;
+            }
+
+            if (_syncModalOpen)
+            {
+                if (TryBeginFieldInput(x, y)) return;
+                HandleSyncModalClick(x, y);
                 return;
             }
 
@@ -1037,6 +1131,26 @@ internal sealed class ConfigPanel
     {
         if (!_layout.Valid || x < 0f || y < 0f) return HoverNone;
 
+        if (_syncModalOpen)
+        {
+            if (!_layout.SyncCard.Contains(x, y)) return HoverNone;
+            if (_layout.SyncServer.Contains(x, y)) return 301;
+            if (_layout.SyncUser.Contains(x, y)) return 302;
+            if (_layout.SyncAppPwd.Contains(x, y)) return 303;
+            if (_layout.SyncAppPwdToggle.Contains(x, y)) return 304;
+            if (_layout.SyncPath.Contains(x, y)) return 305;
+            if (_layout.SyncKey.Contains(x, y)) return 306;
+            if (_layout.SyncKeyToggle.Contains(x, y)) return 307;
+            if (_layout.SyncAutoUpload.Contains(x, y)) return 308;
+            if (_layout.SyncAutoPull.Contains(x, y)) return 309;
+            if (_layout.SyncTest.Contains(x, y)) return 310;
+            if (_layout.SyncUpload.Contains(x, y)) return 311;
+            if (_layout.SyncPull.Contains(x, y)) return 312;
+            if (_layout.SyncSave.Contains(x, y)) return 313;
+            if (_layout.SyncClose.Contains(x, y)) return 314;
+            return 300;
+        }
+
         if (_prompt != PromptKind.None)
         {
             if (!_layout.PromptBar.Contains(x, y)) return HoverNone;
@@ -1081,6 +1195,8 @@ internal sealed class ConfigPanel
         if (_layout.Apply.Contains(x, y)) return 23;
         if (_layout.ScanScreen.Contains(x, y)) return 29;
         if (_layout.ScanImage.Contains(x, y)) return 30;
+        if (_layout.CloudSync.Contains(x, y)) return 33;
+        if (_layout.HoverShowCode.Contains(x, y)) return 34;
         if (_layout.Save.Contains(x, y)) return 24;
         if (_layout.Export.Contains(x, y)) return 25;
         if (_layout.Import.Contains(x, y)) return 26;
@@ -1112,6 +1228,15 @@ internal sealed class ConfigPanel
 
     private Focus FieldAt(float x, float y)
     {
+        if (_syncModalOpen)
+        {
+            if (_layout.SyncServer.Contains(x, y)) return Focus.SyncServer;
+            if (_layout.SyncUser.Contains(x, y)) return Focus.SyncUser;
+            if (_layout.SyncAppPwd.Contains(x, y)) return Focus.SyncAppPwd;
+            if (_layout.SyncPath.Contains(x, y)) return Focus.SyncPath;
+            if (_layout.SyncKey.Contains(x, y)) return Focus.SyncKey;
+            return Focus.None;
+        }
         if (_layout.Search.Contains(x, y)) return Focus.Search;
         if (_layout.Alias.Contains(x, y)) return Focus.Alias;
         if (_layout.Issuer.Contains(x, y)) return Focus.Issuer;
@@ -1132,6 +1257,11 @@ internal sealed class ConfigPanel
         Focus.Password => _draft.Password,
         Focus.Secret => _draft.Secret,
         Focus.Passphrase => _passphrase,
+        Focus.SyncServer => _syncDraft.ServerUrl,
+        Focus.SyncUser => _syncDraft.Username,
+        Focus.SyncAppPwd => _syncDraft.AppPassword,
+        Focus.SyncPath => _syncDraft.RemotePath,
+        Focus.SyncKey => _syncDraft.SyncPassphrase,
         _ => "",
     };
 
@@ -1144,6 +1274,11 @@ internal sealed class ConfigPanel
         Focus.Password => _layout.Password,
         Focus.Secret => _layout.Secret,
         Focus.Passphrase => _layout.Passphrase,
+        Focus.SyncServer => _layout.SyncServer,
+        Focus.SyncUser => _layout.SyncUser,
+        Focus.SyncAppPwd => _layout.SyncAppPwd,
+        Focus.SyncPath => _layout.SyncPath,
+        Focus.SyncKey => _layout.SyncKey,
         _ => default,
     };
 
@@ -1217,6 +1352,7 @@ internal sealed class ConfigPanel
         if (_layout.PasteLink.Contains(x, y)) { ParseFromClipboard(); return; }
         if (_layout.ScanScreen.Contains(x, y)) { ScanFromScreen(); return; }
         if (_layout.ScanImage.Contains(x, y)) { ScanFromImage(); return; }
+        if (_layout.CloudSync.Contains(x, y)) { OpenSyncModal(); return; }
         if (_layout.HoverShowCode.Contains(x, y)) { ToggleHoverShow(); return; }
         if (_layout.Apply.Contains(x, y)) { ApplyDraft(); return; }
 
@@ -1439,6 +1575,14 @@ internal sealed class ConfigPanel
     {
         lock (_sync)
         {
+            if (virtualKey == 0x1B && _syncModalOpen)
+            {
+                CommitActiveField();
+                _syncModalOpen = false;
+                _focus = Focus.None;
+                InvalidateRequested?.Invoke();
+                return;
+            }
             if (_focus == Focus.None) return;
 
             bool acted;
@@ -1508,6 +1652,11 @@ internal sealed class ConfigPanel
             Focus.Secret => 512,
             Focus.Search => 64,
             Focus.Passphrase => 128,
+            Focus.SyncServer => 256,
+            Focus.SyncUser => 128,
+            Focus.SyncAppPwd => 128,
+            Focus.SyncPath => 256,
+            Focus.SyncKey => 128,
             _ => 0,
         };
         _edit.CharFilter = null;
@@ -1540,6 +1689,21 @@ internal sealed class ConfigPanel
                 break;
             case Focus.Passphrase:
                 _passphrase = _edit.Text;
+                break;
+            case Focus.SyncServer:
+                _syncDraft.ServerUrl = _edit.Text;
+                break;
+            case Focus.SyncUser:
+                _syncDraft.Username = _edit.Text;
+                break;
+            case Focus.SyncAppPwd:
+                _syncDraft.AppPassword = _edit.Text;
+                break;
+            case Focus.SyncPath:
+                _syncDraft.RemotePath = _edit.Text;
+                break;
+            case Focus.SyncKey:
+                _syncDraft.SyncPassphrase = _edit.Text;
                 break;
         }
     }
@@ -1661,6 +1825,22 @@ internal sealed class ConfigPanel
     {
         CommitActiveField();
 
+        if (_syncModalOpen)
+        {
+            Focus syncNext = _focus switch
+            {
+                Focus.SyncServer => Focus.SyncUser,
+                Focus.SyncUser => Focus.SyncAppPwd,
+                Focus.SyncAppPwd => Focus.SyncPath,
+                Focus.SyncPath => Focus.SyncKey,
+                _ => Focus.SyncServer,
+            };
+            _focus = syncNext;
+            BeginEdit(FocusedText(syncNext), syncNext);
+            ShowCaret();
+            return;
+        }
+
         Focus next = _focus switch
         {
             Focus.Alias => Focus.Issuer,
@@ -1677,6 +1857,13 @@ internal sealed class ConfigPanel
 
     private void OnEnter()
     {
+        if (_syncModalOpen)
+        {
+            CommitActiveField();
+            SaveSyncConfig();
+            return;
+        }
+
         if (_focus == Focus.Search) { CommitActiveField(); RebuildView(); return; }
 
         if (_focus == Focus.Passphrase
@@ -2090,6 +2277,7 @@ internal sealed class ConfigPanel
         _dirty = false;
         SetStatus(successMessage);
         LayoutRefreshRequested?.Invoke();
+        _owner.TriggerAutoWebDavUpload();
         return true;
     }
 
@@ -2221,12 +2409,235 @@ internal sealed class ConfigPanel
         {
             CommitActiveField();
 
+            if (_syncModalOpen)
+            {
+                _syncModalOpen = false;
+                _focus = Focus.None;
+                InvalidateRequested?.Invoke();
+                return true;
+            }
+
             if (!_dirty) return false;
 
             ShowPrompt(PromptKind.ConfirmDiscard);
             SetStatus("有未保存的修改 —— 请选择「保存并关闭 / 放弃并关闭 / 取消」");
             return true;
         }
+    }
+
+    // ====================================================================
+    // 坚果云 / WebDAV 同步弹层
+    // ====================================================================
+
+    private void OpenSyncModal()
+    {
+        CommitActiveField();
+        _focus = Focus.None;
+        _syncDraft = _owner.LoadWebDavConfig();
+        _syncAppPwdVisible = false;
+        _syncKeyVisible = false;
+        _syncModalOpen = true;
+        if (_syncDraft.LastSyncUtc > 0)
+        {
+            var local = DateTimeOffset.FromUnixTimeSeconds(_syncDraft.LastSyncUtc).ToLocalTime();
+            _syncStatus = $"上次同步：{local:MM-dd HH:mm:ss} · {_syncDraft.LastSyncNote}";
+        }
+        else
+        {
+            _syncStatus = "填写坚果云账号、应用密码（非登录密码）与至少 8 位加密口令";
+        }
+    }
+
+    private void DrawSyncModal(SKCanvas canvas, int width, int height)
+    {
+        using var fill = new SKPaint { IsAntialias = true };
+        using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke };
+        using var text = new SKPaint { IsAntialias = true };
+        using var label = PluginFonts.TextPaint(11.5f);
+
+        // 半透明遮罩，视觉隔离底部表单
+        fill.Color = new SKColor(0, 0, 0, 155);
+        canvas.DrawRect(new SKRect(0, 0, width, height), fill);
+
+        var card = _layout.SyncCard;
+        WinUi.Card(canvas, card, _theme, fill, stroke);
+        fill.Color = _theme.Background.WithAlpha(245);
+        canvas.DrawRoundRect(card, 8f, 8f, fill);
+        stroke.Color = _theme.Divider;
+        stroke.StrokeWidth = 1f;
+        canvas.DrawRoundRect(card, 8f, 8f, stroke);
+
+        using var titlePaint = PluginFonts.TextPaint(14f);
+        titlePaint.Color = _theme.Text;
+        string title = "坚果云 / WebDAV 端到端加密同步";
+        PluginFonts.Fit(titlePaint, title);
+        canvas.DrawText(title, card.Left + 20f, card.Top + 28f, titlePaint);
+
+        using var subPaint = PluginFonts.TextPaint(10.5f);
+        subPaint.Color = _theme.TextTertiary;
+        string sub = "仅上传 AES-256-GCM 密文（.npsbk），应用密码与加密口令经 DPAPI 本机加密存储";
+        PluginFonts.Fit(subPaint, sub);
+        canvas.DrawText(sub, card.Left + 20f, card.Top + 46f, subPaint);
+
+        DrawLabel(canvas, label, "服务器", _layout.SyncServer);
+        DrawField(canvas, _layout.SyncServer, _syncDraft.ServerUrl, Focus.SyncServer, WebDavConfig.DefaultServerUrl);
+
+        DrawLabel(canvas, label, "账号", _layout.SyncUser);
+        DrawField(canvas, _layout.SyncUser, _syncDraft.Username, Focus.SyncUser, "坚果云注册邮箱 / WebDAV 用户名");
+
+        DrawLabel(canvas, label, "应用密码", _layout.SyncAppPwd);
+        DrawField(canvas, _layout.SyncAppPwd,
+            _syncAppPwdVisible ? _syncDraft.AppPassword : Mask(_syncDraft.AppPassword),
+            Focus.SyncAppPwd, "坚果云网页「安全选项 → 第三方应用管理」生成");
+        WinUi.Button(canvas, _layout.SyncAppPwdToggle, _syncAppPwdVisible ? "隐藏" : "显示", _theme, fill, text,
+            Hover(_layout.SyncAppPwdToggle) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Subtle, 4f, stroke);
+
+        DrawLabel(canvas, label, "远端路径", _layout.SyncPath);
+        DrawField(canvas, _layout.SyncPath, _syncDraft.RemotePath, Focus.SyncPath, WebDavConfig.DefaultRemotePath);
+
+        DrawLabel(canvas, label, "加密口令", _layout.SyncKey);
+        DrawField(canvas, _layout.SyncKey,
+            _syncKeyVisible ? _syncDraft.SyncPassphrase : Mask(_syncDraft.SyncPassphrase),
+            Focus.SyncKey, "至少 8 位，多台电脑填写相同口令即可互通");
+        WinUi.Button(canvas, _layout.SyncKeyToggle, _syncKeyVisible ? "隐藏" : "显示", _theme, fill, text,
+            Hover(_layout.SyncKeyToggle) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Subtle, 4f, stroke);
+
+        WinUi.Button(canvas, _layout.SyncAutoUpload,
+            _syncDraft.AutoUploadOnSave ? "保存后自动上传：开" : "保存后自动上传：关",
+            _theme, fill, text,
+            Hover(_layout.SyncAutoUpload) ? WinUi.State.Hover : WinUi.State.Normal,
+            _syncDraft.AutoUploadOnSave ? WinUi.Style.Accent : WinUi.Style.Subtle, 4f, stroke);
+
+        WinUi.Button(canvas, _layout.SyncAutoPull,
+            _syncDraft.AutoPullOnStart ? "启动时自动拉取：开" : "启动时自动拉取：关",
+            _theme, fill, text,
+            Hover(_layout.SyncAutoPull) ? WinUi.State.Hover : WinUi.State.Normal,
+            _syncDraft.AutoPullOnStart ? WinUi.Style.Accent : WinUi.Style.Subtle, 4f, stroke);
+
+        WinUi.State opState(SKRect r) => _syncBusy ? WinUi.State.Disabled
+            : Hover(r) ? WinUi.State.Hover : WinUi.State.Normal;
+
+        WinUi.Button(canvas, _layout.SyncTest, _syncBusy ? "请稍候…" : "测试连接", _theme, fill, text,
+            opState(_layout.SyncTest), WinUi.Style.Standard, 4f, stroke);
+        WinUi.Button(canvas, _layout.SyncUpload, "立即上传", _theme, fill, text,
+            opState(_layout.SyncUpload), WinUi.Style.Standard, 4f, stroke);
+        WinUi.Button(canvas, _layout.SyncPull, "拉取合并", _theme, fill, text,
+            opState(_layout.SyncPull), WinUi.Style.Standard, 4f, stroke);
+        WinUi.Button(canvas, _layout.SyncSave, "保存配置", _theme, fill, text,
+            Hover(_layout.SyncSave) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Accent, 4f, stroke);
+        WinUi.Button(canvas, _layout.SyncClose, "关闭", _theme, fill, text,
+            Hover(_layout.SyncClose) ? WinUi.State.Hover : WinUi.State.Normal, WinUi.Style.Subtle, 4f, stroke);
+
+        using var statusPaint = PluginFonts.TextPaint(11f);
+        statusPaint.Color = _syncStatus.Contains("失败") || _syncStatus.Contains("无效") || _syncStatus.Contains("至少")
+            || _syncStatus.Contains("无法") || _syncStatus.Contains("请填写")
+            ? _theme.Error
+            : _theme.Accent;
+        string stText = IslandDraw.Truncate(statusPaint, _syncStatus, card.Width - 40f);
+        PluginFonts.Fit(statusPaint, stText);
+        canvas.DrawText(stText, card.Left + 20f, _layout.SyncTest.Bottom + 28f, statusPaint);
+
+        using var tipPaint = PluginFonts.TextPaint(10f);
+        tipPaint.Color = _theme.TextTertiary;
+        string tip = "提示：多台电脑使用「拉取合并」会自动按账户去重，并补全缺失的密码 / 别名 / 平台字段。";
+        PluginFonts.Fit(tipPaint, tip);
+        canvas.DrawText(tip, card.Left + 20f, card.Bottom - 16f, tipPaint);
+    }
+
+    private void HandleSyncModalClick(float x, float y)
+    {
+        try
+        {
+            if (_focus != Focus.None)
+            {
+                CommitActiveField();
+                _focus = Focus.None;
+            }
+
+            if (!_layout.SyncCard.Contains(x, y) || _layout.SyncClose.Contains(x, y))
+            {
+                _syncModalOpen = false;
+                return;
+            }
+
+            if (_layout.SyncAppPwdToggle.Contains(x, y)) { _syncAppPwdVisible = !_syncAppPwdVisible; return; }
+            if (_layout.SyncKeyToggle.Contains(x, y)) { _syncKeyVisible = !_syncKeyVisible; return; }
+            if (_layout.SyncAutoUpload.Contains(x, y)) { _syncDraft.AutoUploadOnSave = !_syncDraft.AutoUploadOnSave; return; }
+            if (_layout.SyncAutoPull.Contains(x, y)) { _syncDraft.AutoPullOnStart = !_syncDraft.AutoPullOnStart; return; }
+            if (_layout.SyncSave.Contains(x, y)) { SaveSyncConfig(); return; }
+
+            if (_syncBusy) return;
+
+            if (_layout.SyncTest.Contains(x, y)) { RunSyncAction("test"); return; }
+            if (_layout.SyncUpload.Contains(x, y)) { RunSyncAction("upload"); return; }
+            if (_layout.SyncPull.Contains(x, y)) { RunSyncAction("pull"); return; }
+        }
+        finally
+        {
+            InvalidateRequested?.Invoke();
+        }
+    }
+
+    private void SaveSyncConfig()
+    {
+        _syncDraft.ServerUrl = WebDavConfig.NormalizeServerUrl(_syncDraft.ServerUrl);
+        _syncDraft.Username = (_syncDraft.Username ?? "").Trim();
+        _syncDraft.RemotePath = WebDavConfig.NormalizeRemotePath(_syncDraft.RemotePath);
+        _owner.SaveWebDavConfig(_syncDraft);
+        _syncConfigured = _syncDraft.IsConfigured;
+        _syncStatus = _syncConfigured
+            ? "已加密保存云同步配置（DPAPI 本机保护）"
+            : "已保存（请补全账号、应用密码及至少 8 位加密口令后启用自动同步）";
+        SetStatus(_syncStatus);
+    }
+
+    private void RunSyncAction(string kind)
+    {
+        // 操作前先保存当前草稿配置，确保点击立即上传/拉取用的就是界面上的值
+        var cfg = _syncDraft.Clone();
+        cfg.ServerUrl = WebDavConfig.NormalizeServerUrl(cfg.ServerUrl);
+        cfg.Username = (cfg.Username ?? "").Trim();
+        cfg.RemotePath = WebDavConfig.NormalizeRemotePath(cfg.RemotePath);
+        _owner.SaveWebDavConfig(cfg);
+        _syncConfigured = cfg.IsConfigured;
+
+        _syncBusy = true;
+        _syncStatus = kind switch
+        {
+            "test" => "正在测试坚果云 / WebDAV 连接…",
+            "upload" => "正在加密并上传到远端…",
+            _ => "正在下载并解密合并…",
+        };
+
+        _ = Task.Run(async () =>
+        {
+            WebDavSyncResult result = kind switch
+            {
+                "test" => await WebDavSyncClient.TestAsync(cfg).ConfigureAwait(false),
+                "upload" => await WebDavSyncClient.UploadAsync(cfg, _owner.Store).ConfigureAwait(false),
+                _ => await WebDavSyncClient.PullAndMergeAsync(cfg, _owner.Store).ConfigureAwait(false),
+            };
+
+            lock (_sync)
+            {
+                _syncBusy = false;
+                _syncStatus = result.Message;
+                if (result.Ok && kind is "upload" or "pull")
+                {
+                    _syncDraft.LastSyncUtc = Totp.NowUnixSeconds();
+                    _syncDraft.LastSyncNote = result.Message;
+                    _owner.SaveWebDavConfig(_syncDraft);
+                }
+            }
+
+            if (result.Ok && kind == "pull" && (result.Added > 0 || result.Updated > 0))
+            {
+                Reload(keepSyncModal: true);
+                LayoutRefreshRequested?.Invoke();
+            }
+
+            InvalidateRequested?.Invoke();
+        });
     }
 
     // ====================================================================
@@ -2324,6 +2735,7 @@ internal sealed class ConfigPanel
                 "Revert" => _layout.Revert,
                 "ScanScreen" => _layout.ScanScreen,
                 "ScanImage" => _layout.ScanImage,
+                "CloudSync" => _layout.CloudSync,
                 "HoverShowCode" => _layout.HoverShowCode,
                 "PasteLink" => _layout.PasteLink,
                 "Save" => _layout.Save,

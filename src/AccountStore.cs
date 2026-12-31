@@ -405,7 +405,32 @@ internal sealed class AccountStore
     /// </summary>
     public bool ExportBackup(string targetPath, string passphrase, out string error)
     {
+        if (!ExportBackupBytes(passphrase, out byte[] sealedFile, out error, out int count))
+            return false;
+
+        try
+        {
+            string? dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            WriteAtomically(targetPath, sealedFile, backup: null);
+
+            lock (_gate) Status = $"已导出 {count} 条记录的加密备份 → {targetPath}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"导出失败：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>生成自包含的口令加密备份字节流（本地导出与 WebDAV 端到端加密上传共用）。</summary>
+    public bool ExportBackupBytes(string passphrase, out byte[] sealedFile, out string error, out int count)
+    {
+        sealedFile = Array.Empty<byte>();
         error = "";
+        count = 0;
+
         try
         {
             if (passphrase is null || passphrase.Length < VaultCrypto.MinPassphraseLength)
@@ -423,6 +448,7 @@ internal sealed class AccountStore
                     return false;
                 }
 
+                count = _accounts.Count;
                 var document = new VaultDocument
                 {
                     Schema = VaultDocument.CurrentSchema,
@@ -434,20 +460,12 @@ internal sealed class AccountStore
 
             var salt = VaultCrypto.RandomBytes(VaultCrypto.SaltSize);
             byte[] key = VaultCrypto.DeriveKey(passphrase, salt, VaultCrypto.DefaultIterations);
-            byte[] sealedFile = VaultCrypto.Seal(plaintext, key, VaultKeyMode.Passphrase, VaultCrypto.DefaultIterations, salt);
-
-            string? dir = Path.GetDirectoryName(targetPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            WriteAtomically(targetPath, sealedFile, backup: null);
-
-            int count;
-            lock (_gate) count = _accounts.Count;
-            lock (_gate) Status = $"已导出 {count} 条记录的加密备份 → {targetPath}";
+            sealedFile = VaultCrypto.Seal(plaintext, key, VaultKeyMode.Passphrase, VaultCrypto.DefaultIterations, salt);
             return true;
         }
         catch (Exception ex)
         {
-            error = $"导出失败：{ex.Message}";
+            error = $"加密导出失败：{ex.Message}";
             return false;
         }
     }
@@ -467,8 +485,30 @@ internal sealed class AccountStore
         try
         {
             if (!File.Exists(sourcePath)) { error = "备份文件不存在"; return false; }
-
             byte[] file = File.ReadAllBytes(sourcePath);
+            return ImportBackupBytes(file, passphrase, out error, out added, out _, out skipped);
+        }
+        catch (Exception ex)
+        {
+            error = $"导入失败：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 从加密备份字节流解密并**智能合并**到当前密钥库（本地导入与 WebDAV 拉取合并共用）。
+    /// 命中同一条记录（同 <c>DedupeKey</c>）且本地缺少 Password / Alias / Issuer 时自动补全。
+    /// </summary>
+    public bool ImportBackupBytes(byte[] file, string passphrase, out string error,
+        out int added, out int updated, out int skipped)
+    {
+        error = "";
+        added = 0;
+        updated = 0;
+        skipped = 0;
+
+        try
+        {
             if (!VaultCrypto.TryReadHeader(file, out var header, out string headerError))
             {
                 error = headerError;
@@ -487,8 +527,6 @@ internal sealed class AccountStore
             }
             else
             {
-                // DPAPI 模式的文件（即把本机的 2fa.vault 直接拷过来）：本机同账户下可以直接读，
-                // 换了机器则读不出来 —— 这时给出明确指引，而不是一句「解密失败」。
                 if (!EnsureMasterKey(out string keyError))
                 {
                     error = $"{keyError}；如果这份文件来自另一台电脑，请改用「导出备份」生成的口令备份文件";
@@ -508,25 +546,63 @@ internal sealed class AccountStore
 
             lock (_gate)
             {
-                var known = new HashSet<string>(_accounts.Select(a => a.DedupeKey), StringComparer.Ordinal);
+                var byKey = new Dictionary<string, TwoFactorAccount>(StringComparer.Ordinal);
+                foreach (var existing in _accounts)
+                {
+                    if (!byKey.ContainsKey(existing.DedupeKey))
+                        byKey[existing.DedupeKey] = existing;
+                }
+
                 foreach (var account in incoming.Accounts)
                 {
                     account.Normalize();
                     if (string.IsNullOrEmpty(account.Id)) account.Id = Guid.NewGuid().ToString("N");
 
-                    if (!known.Add(account.DedupeKey)) { skipped++; continue; }
+                    if (byKey.TryGetValue(account.DedupeKey, out var current))
+                    {
+                        bool filled = false;
+                        if (string.IsNullOrWhiteSpace(current.Password) && !string.IsNullOrWhiteSpace(account.Password))
+                        {
+                            current.Password = account.Password;
+                            filled = true;
+                        }
+                        if (string.IsNullOrWhiteSpace(current.Alias) && !string.IsNullOrWhiteSpace(account.Alias))
+                        {
+                            current.Alias = account.Alias;
+                            filled = true;
+                        }
+                        if (string.IsNullOrWhiteSpace(current.Issuer) && !string.IsNullOrWhiteSpace(account.Issuer))
+                        {
+                            current.Issuer = account.Issuer;
+                            filled = true;
+                        }
+
+                        if (filled) updated++;
+                        else skipped++;
+                        continue;
+                    }
+
+                    byKey[account.DedupeKey] = account;
                     _accounts.Add(account);
                     added++;
                 }
             }
 
-            if (!Save(out string saveError))
+            if (added > 0 || updated > 0)
             {
-                error = $"导入的内存数据已就绪，但保存失败：{saveError}";
-                return false;
+                if (!Save(out string saveError))
+                {
+                    error = $"导入的内存数据已就绪，但保存失败：{saveError}";
+                    return false;
+                }
             }
 
-            lock (_gate) Status = $"导入完成：新增 {added} 条，跳过重复 {skipped} 条";
+            lock (_gate)
+            {
+                Status = updated > 0
+                    ? $"导入完成：新增 {added} 条，补全 {updated} 条，跳过重复 {skipped} 条"
+                    : $"导入完成：新增 {added} 条，跳过重复 {skipped} 条";
+            }
             return true;
         }
         catch (Exception ex)

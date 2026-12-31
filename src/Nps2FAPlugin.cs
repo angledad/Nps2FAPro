@@ -99,6 +99,85 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
         RegisterUninstallCleanup(host);
 
         AnnounceVaultState(host);
+
+        // 启动时按需从坚果云 / WebDAV 自动拉取合并（默认关闭，仅在用户配置并开启后触发）
+        TriggerAutoWebDavPullOnStart();
+    }
+
+    private const string WebDavSettingKey = "WebDavConfig.v1";
+
+    WebDavConfig IPanelHost.LoadWebDavConfig()
+    {
+        try
+        {
+            return WebDavConfig.FromStoredJson(_host?.GetSetting(WebDavSettingKey, ""));
+        }
+        catch
+        {
+            return new WebDavConfig();
+        }
+    }
+
+    void IPanelHost.SaveWebDavConfig(WebDavConfig config)
+    {
+        try
+        {
+            _host?.SetSetting(WebDavSettingKey, config.ToStoredJson());
+        }
+        catch (Exception ex)
+        {
+            Notify("2FA 快捷登录", $"保存云同步配置失败：{ex.Message}");
+        }
+    }
+
+    void IPanelHost.TriggerAutoWebDavUpload()
+    {
+        var cfg = ((IPanelHost)this).LoadWebDavConfig();
+        if (!cfg.AutoUploadOnSave || !cfg.IsConfigured) return;
+
+        _ = Task.Run(async () =>
+        {
+            var result = await WebDavSyncClient.UploadAsync(cfg, _store).ConfigureAwait(false);
+            if (result.Ok)
+            {
+                cfg.LastSyncUtc = Totp.NowUnixSeconds();
+                cfg.LastSyncNote = result.Message;
+                ((IPanelHost)this).SaveWebDavConfig(cfg);
+            }
+            else
+            {
+                Notify("2FA 云同步失败", result.Message);
+            }
+        });
+    }
+
+    private void TriggerAutoWebDavPullOnStart()
+    {
+        var cfg = ((IPanelHost)this).LoadWebDavConfig();
+        if (!cfg.AutoPullOnStart || !cfg.IsConfigured || _store.State != VaultState.Ready) return;
+
+        _ = Task.Run(async () =>
+        {
+            var result = await WebDavSyncClient.PullAndMergeAsync(cfg, _store).ConfigureAwait(false);
+            if (result.Ok)
+            {
+                cfg.LastSyncUtc = Totp.NowUnixSeconds();
+                cfg.LastSyncNote = result.Message;
+                ((IPanelHost)this).SaveWebDavConfig(cfg);
+
+                if (result.Added > 0 || result.Updated > 0)
+                {
+                    BumpDataVersion();
+                    try { _host?.InvalidateWidgetLayout(); } catch { }
+                    try { _host?.RequestRedraw(); } catch { }
+                    Notify("2FA 云同步", result.Message);
+                }
+            }
+            else
+            {
+                Notify("2FA 云同步失败", result.Message);
+            }
+        });
     }
 
     // ====================================================================
@@ -673,7 +752,7 @@ public sealed class Nps2FAPlugin : INotchPlugin, ITwoFactorHost, IDisposable
     ///
     /// ⚠️ **升号时这个常量必须跟着改**（验证工程里那条断言就是为此存在的）。
     /// </summary>
-    internal const string FallbackVersion = "1.5.0";
+    internal const string FallbackVersion = "1.6.0";
 
     /// <summary>取 <c>AssemblyInformationalVersion</c>（= csproj 的 &lt;Version&gt;），失败时退回程序集版本号。</summary>
     private static string ReadInformationalVersion()

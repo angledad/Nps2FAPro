@@ -34,7 +34,7 @@
                                 （自写二维码解码器，未引入任何新依赖；详见 README §4.17）。
            1.2.0（2026-10-05）：新增「岛上显示三件套」—— 悬浮才显示验证码 / 收起态点码复制 /
                                 配置菜单选「上岛」平台（单选显示、多选轮播；详见 README §4.18）。 -->
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
 
     <Authors>angledad (fork of 拾光梦/Nps2FA)</Authors>
     <Company>angledad</Company>

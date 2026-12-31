@@ -135,6 +135,7 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     /// 提成常量是为了让命中矩形能跟着它算（否则「点不到那三个字」又是一处点不动）。
     /// </summary>
     private const string InvalidCodeText = "密钥无效";
+    private const string NoTwoFactorText = "无 2FA";
 
     /// <summary>占位文本与「快过期」同一族红色，用户一眼能认出是「这条坏了」。</summary>
     private static readonly SKColor InvalidCodeColor = new(255, 99, 113);
@@ -454,8 +455,9 @@ internal sealed class TwoFactorDetailPage : IDetailPage
             // ★ 先算它、再画别的 ★ 因为「悬停时整行要不要亮」取决于「鼠标是不是落在验证码上」
             //   （见下面 else if 的条件）—— 若整行照旧亮起，用户会以为整行都能点，
             //   那正是这一轮要消掉的误导。
-            string code = account.CodeAt(now);
-            float ratio2 = Totp.RemainingRatio(account.Kind, account.Period, now);
+            bool hasSecret = !string.IsNullOrWhiteSpace(account.Secret);
+            string code = hasSecret ? account.CodeAt(now) : "";
+            float ratio2 = hasSecret ? Totp.RemainingRatio(account.Kind, account.Period, now) : 0f;
             bool copied = _copiedAccountId == account.Id && tickNow < _copiedUntil;
 
             var (display, maskedCode, invalidCode) = DescribeCode(account, code, copied);
@@ -466,7 +468,7 @@ internal sealed class TwoFactorDetailPage : IDetailPage
             bool comboActive = comboStep > 0;
             bool comboHovered = hasCombo && comboRect.Contains(_hoverX, _hoverY);
 
-            SKColor codeColor = maskedCode ? sub
+            SKColor codeColor = (maskedCode || !hasSecret) ? sub
                 : invalidCode ? InvalidCodeColor.WithAlpha(alpha)
                 : ratio2 <= IslandDraw.WarnRatio ? IslandDraw.ProgressColor(ratio2).WithAlpha(alpha)
                 : text;
@@ -549,11 +551,14 @@ internal sealed class TwoFactorDetailPage : IDetailPage
 
             // 剩余秒数 / 已复制提示
             using var notePaint = PluginFonts.TextPaint(SmallSize);
-            string note = copied ? "已复制" : $"{account.RemainingSecondsAt(now)}s";
+            string note = copied ? "已复制" : (hasSecret ? $"{account.RemainingSecondsAt(now)}s" : "");
             notePaint.Color = copied ? IslandDraw.ProgressColor(1f).WithAlpha(alpha) : sub;
-            PluginFonts.Fit(notePaint, note);
-            float noteWidth = notePaint.MeasureText(note);
-            canvas.DrawText(note, row.Right - 14f - noteWidth, row.Top + CodeBaselineOffset, notePaint);
+            if (note.Length > 0)
+            {
+                PluginFonts.Fit(notePaint, note);
+                float noteWidth = notePaint.MeasureText(note);
+                canvas.DrawText(note, row.Right - 14f - noteWidth, row.Top + CodeBaselineOffset, notePaint);
+            }
 
             // 行底进度条
             float barLeft = leftX;
@@ -563,9 +568,12 @@ internal sealed class TwoFactorDetailPage : IDetailPage
             {
                 barPaint.Color = text.WithAlpha((byte)(alpha * 0.12f));
                 canvas.DrawRoundRect(new SKRect(barLeft, barTop, barRight, barTop + 2.5f), 1.25f, 1.25f, barPaint);
-                barPaint.Color = IslandDraw.ProgressColor(ratio2).WithAlpha(alpha);
-                canvas.DrawRoundRect(new SKRect(barLeft, barTop, barLeft + (barRight - barLeft) * ratio2, barTop + 2.5f),
-                    1.25f, 1.25f, barPaint);
+                if (hasSecret)
+                {
+                    barPaint.Color = IslandDraw.ProgressColor(ratio2).WithAlpha(alpha);
+                    canvas.DrawRoundRect(new SKRect(barLeft, barTop, barLeft + (barRight - barLeft) * ratio2, barTop + 2.5f),
+                        1.25f, 1.25f, barPaint);
+                }
             }
         }
 
@@ -704,6 +712,7 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     /// </summary>
     private (string Display, bool Masked, bool Invalid) DescribeCode(TwoFactorAccount account, string code, bool copied)
     {
+        if (string.IsNullOrWhiteSpace(account.Secret)) return (NoTwoFactorText, false, false);
         if (_prefs.MaskCodes && !copied) return (IslandDraw.MaskCode(account.Kind), true, false);
         if (string.IsNullOrEmpty(code)) return (InvalidCodeText, false, true);
         return (IslandDraw.FormatCode(code, account.Kind), false, false);
@@ -764,6 +773,14 @@ internal sealed class TwoFactorDetailPage : IDetailPage
     /// 返回 <see cref="WidgetHit.None"/> 即可干净地退出老那套，只走鼠标事件。
     /// </summary>
     public WidgetHit HitTest(float x, float y, SKRect rect) => WidgetHit.None;
+
+    public bool WantsWheel => true;
+
+    public void OnWheel(int delta, float x, float y)
+    {
+        if (_accounts.Length <= _rows || delta == 0) return;
+        SetScroll(_scrollRow + (delta > 0 ? -1 : 1));
+    }
 
     public void OnAction(string? action, float x, float y) { }
 
@@ -964,6 +981,12 @@ internal sealed class TwoFactorDetailPage : IDetailPage
         _owner.CancelSequentialPaste();
 
         long now = Totp.NowUnixSeconds();
+
+        if (string.IsNullOrWhiteSpace(account.Secret))
+        {
+            _owner.Notify("2FA 快捷登录", $"{account.Title} 未绑定 2FA，可点「三连」粘贴账号/密码");
+            return;
+        }
 
         // 密钥非法时**不**把它设为岛上显示（与旧实现一致）：选不中的行不该因为被点了一下就上岛。
         if (string.IsNullOrEmpty(account.CodeAt(now)))
