@@ -100,6 +100,7 @@ internal sealed class TwoFactorWidget : IAutoWidthWidget
     // ---- 布局常量（逻辑像素）----
     private const float PadLeft = 4f;
     private const float IconSize = 15f;
+    private const float ShieldOnlyPad = 5f;
     private const float IconGap = 7f;
     private const float TitleCodeGap = 8f;
     private const float PadRight = 8f;
@@ -261,30 +262,11 @@ internal sealed class TwoFactorWidget : IAutoWidthWidget
         RefreshDataCache();
         RefreshPresentation(Totp.NowUnixSeconds());
 
-        lock (_sync)
-        {
-            // 用真实要画的串来量，而不是估算：中文别名与数字的宽度差得很多，
-            // 估算出来的宽度会让文字被裁或留一大块空白。
-            using var paint = PluginFonts.TextPaint(TitleSize);
-            float titleWidth = string.IsNullOrEmpty(_titleText) ? 0f : MeasureWidthCached(paint, _titleText);
-
-            var parts = new List<Box>(8)
-            {
-                WidgetKit.Gap(PadLeft),
-                WidgetKit.Icon(IconSize),
-                WidgetKit.Gap(IconGap),
-            };
-            if (titleWidth > 0f)
-            {
-                parts.Add(WidgetKit.Icon(titleWidth));
-                parts.Add(WidgetKit.Gap(TitleCodeGap));
-            }
-            if (_codeWidth > 0f) parts.Add(WidgetKit.Icon(_codeWidth));
-            parts.Add(WidgetKit.Gap(PadRight));
-
-            // 极小值兜底：至少能看清盾牌图标
-            return WidgetKit.Min(52f, WidgetKit.Row(parts.ToArray()));
-        }
+        // 精简显示：收起态岛上只显示居中的绿色盾牌，不展示别名、验证码与进度条
+        return WidgetKit.Row(
+            WidgetKit.Gap(ShieldOnlyPad),
+            WidgetKit.Icon(IconSize),
+            WidgetKit.Gap(ShieldOnlyPad));
     }
 
     /// <summary>老协议兜底：宿主只在 <see cref="Layout"/> 抛异常时才会问到它，与 AutoWidth 同口径。</summary>
@@ -312,99 +294,18 @@ internal sealed class TwoFactorWidget : IAutoWidthWidget
         rect = WidgetKit.ContentRect(rect);
 
         RefreshDataCache();
-        long now = Totp.NowUnixSeconds();   // 同一帧里所有时间判定用同一时刻（轮播窗口边界上不许自相矛盾）
-
-        // 轮播换了一条 → 宽度多半变了 → 必须让宿主重测，否则长别名的后几条会被按旧宽度裁掉。
-        // 渲染线程调用是安全的（宿主实现只是锁内自增版本号，见 InvalidateWidgetLayout）。
-        if (RefreshPresentation(now))
-        {
-            try { _owner.Host.InvalidateWidgetLayout(); }
-            catch { /* 宿主通道异常不该打断绘制；宽度按旧值显示，下一次换条还会再试 */ }
-        }
+        RefreshPresentation(Totp.NowUnixSeconds());
 
         byte alpha = frame.Alpha;
-        // 盾牌、别名、验证码各自按身后的底色取色：三者宽度与位置都不同，背后的背景也可能不同。
-        // 取色点交给宿主逐元素网格（PluginTone），实体 / 亚克力 / 液态玻璃同一套口径。
-        var textColor = frame.Theme.TextColor.WithAlpha(alpha);
-        var subColor = frame.Theme.SubTextColor.WithAlpha(alpha);
-        var shieldRect = new SKRect(rect.Left + PadLeft, rect.Top, rect.Left + PadLeft + IconSize, rect.Bottom);
 
-        // 文字基线：按「整块内容自己的包围盒」居中，再叠加宿主的文字偏移
-        var textRect = new SKRect(rect.Left, rect.Top + frame.TextOffsetY, rect.Right, rect.Bottom + frame.TextOffsetY);
-
-        float x = rect.Left + PadLeft;
-
-        // ① 盾牌图标：有账户时用绿色系（「有东西在里面」），没账户时用灰色（「还没配」）；
-        //    色彩语义保留，只在对比度不够时压暗 / 提亮（AccentColor），不洗成纯黑白
+        // 只绘制一个居中绿色盾牌，其余文字/验证码/倒计时下划线全部隐藏
         using (var iconPaint = new SKPaint { IsAntialias = true })
         {
-            iconPaint.Color = PluginTone.AccentColor(canvas, shieldRect,
-                (_accounts.Length > 0 ? new SKColor(76, 175, 80) : new SKColor(140, 140, 140)).WithAlpha(alpha));
-            IslandDraw.DrawShield(canvas, x + IconSize / 2f, rect.MidY + frame.TextOffsetY, IconSize, iconPaint);
-        }
-        x += IconSize + IconGap;
-
-        // ② 别名
-        if (!string.IsNullOrEmpty(_titleText))
-        {
-            using var titlePaint = PluginFonts.TextPaint(TitleSize);
-            titlePaint.Color = textColor;
-            PluginFonts.Fit(titlePaint, _titleText);
-            PluginTone.DrawText(canvas, frame.Theme, _titleText, x,
-                TextLayout.VerticallyCenteredBaseline(titlePaint, textRect, _titleText), titlePaint);
-            x += _titleWidth + TitleCodeGap;
+            iconPaint.Color = PluginTone.AccentColor(canvas, rect, new SKColor(76, 175, 80).WithAlpha(alpha));
+            IslandDraw.DrawShield(canvas, rect.MidX, rect.MidY + frame.TextOffsetY, IconSize, iconPaint);
         }
 
-        // ③ 验证码 + 剩余时间进度线
-        if (_current != null)
-        {
-            float ratio = Totp.RemainingRatio(_current.Kind, _current.Period, now);
-
-            // ★ 文字与「该用哪种颜色语义」都来自 ComposeCodeText ★
-            //   而不是在这里再判一遍：验证工程断言的就是同一个方法，
-            //   两处各写一套判断必然会随改动慢慢分叉（而这正是没人会发现的 bug）。
-            //   悬浮态用宿主每帧传入的 frame.IsHovered（见类注释：组件级悬浮的取舍）。
-            CodeSlot slot = ComposeCodeText(now, frame.IsHovered);
-
-            SKColor codeColor = slot.Tone switch
-            {
-                CodeTone.Masked => subColor,
-                CodeTone.Unavailable => MissingCodeColor.WithAlpha(alpha),
-                _ => ratio <= IslandDraw.WarnRatio
-                    ? IslandDraw.ProgressColor(ratio).WithAlpha(alpha)
-                    : textColor,
-            };
-
-            using var codePaint = PluginFonts.TextPaint(CodeSize);
-            codePaint.Color = codeColor;
-            PluginFonts.Fit(codePaint, slot.Text);
-            float baseline = TextLayout.VerticallyCenteredBaseline(codePaint, textRect, slot.Text);
-            // 语义色（算不出码的红 / 马上过期的红）保留色相，只修正对比度；常规码与遮码走黑白 / 灰
-            if (slot.Tone == CodeTone.Unavailable || (slot.Tone == CodeTone.Normal && ratio <= IslandDraw.WarnRatio))
-                PluginTone.DrawAccentText(canvas, frame.Theme, slot.Text, x, baseline, codePaint);
-            else
-                PluginTone.DrawText(canvas, frame.Theme, slot.Text, x, baseline, codePaint, sub: slot.Tone == CodeTone.Masked);
-
-            // 命中矩形：跨线程交给 HitTest（UI 线程）。不可变快照 + volatile 引用，见字段说明。
-            // 条目没换时几何逐字段相同 → 不分配新快照（稳态渲染零垃圾）。
-            var fresh = new CodeHitBox(x, rect.Top, x + _codeWidth, rect.Bottom);
-            var existing = _codeHit;
-            if (existing is null
-                || !existing.Left.Equals(fresh.Left) || !existing.Right.Equals(fresh.Right)
-                || !existing.Top.Equals(fresh.Top) || !existing.Bottom.Equals(fresh.Bottom))
-            {
-                _codeHit = fresh;
-            }
-
-            // 进度线画在组件的下缘（含一点点内缩，免得压到岛体圆角）
-            var lineRect = new SKRect(rect.Left, rect.Bottom - 3f, rect.Right, rect.Bottom);
-            IslandDraw.DrawProgressUnderline(canvas, rect, ratio,
-                PluginTone.AccentColor(canvas, lineRect, IslandDraw.ProgressColor(ratio).WithAlpha(alpha)), PadLeft);
-        }
-        else
-        {
-            _codeHit = null;
-        }
+        _codeHit = null;
     }
 
     // ====================================================================
